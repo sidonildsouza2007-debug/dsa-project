@@ -18,6 +18,7 @@ import {
 } from '../../shared-dsa/dsa';
 import { VoiceAlertEngine, type WarningAlert } from '../../shared-dsa/voiceAlert';
 import { DsaInspectorDrawer } from './components/DsaInspectorDrawer';
+import { LeafletMobileMap } from './components/LeafletMobileMap';
 import { RadarView } from './components/RadarView';
 import {
   NodeComms,
@@ -108,6 +109,7 @@ export function App() {
   const [packetLogs, setPacketLogs] = useState<PacketLog[]>([]);
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(false);
   const [muteAdvisories, setMuteAdvisories] = useState<boolean>(false);
+  const [useStreetMap, setUseStreetMap] = useState<boolean>(true);
   const [activeWarning, setActiveWarning] = useState<WarningAlert | null>(null);
   const [, setTick] = useState<number>(0);
 
@@ -321,8 +323,11 @@ export function App() {
           <Radio size={18} className="brand-icon" />
           <div>
             <h1>Car Node</h1>
-            <span className="node-meta">
-              {nodeId} • {gpsStatus === 'live' ? 'Live GPS' : 'Simulated GPS'}
+            <span className="node-meta tabular-nums">
+              {nodeId}
+              <span className={`conn-pill ${commsRef.current?.wsConnected ? 'ok' : 'wait'}`}>
+                {commsRef.current?.wsConnected ? 'LAN Sync' : 'Local'}
+              </span>
             </span>
             <label className="checkbox-lbl">
             <input
@@ -332,6 +337,15 @@ export function App() {
             />
             Mute Advisories
           </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
+          </label>
         </div>
           <label className="checkbox-lbl">
             <input
@@ -340,6 +354,15 @@ export function App() {
               onChange={(e) => setMuteAdvisories(e.target.checked)}
             />
             Mute Advisories
+          </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
           </label>
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -403,6 +426,15 @@ export function App() {
             />
             Mute Advisories
           </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
+          </label>
         </div>
       )}
 
@@ -422,6 +454,15 @@ export function App() {
             />
             Mute Advisories
           </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
+          </label>
         </div>
           <label className="checkbox-lbl">
             <input
@@ -430,6 +471,15 @@ export function App() {
               onChange={(e) => setMuteAdvisories(e.target.checked)}
             />
             Mute Advisories
+          </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
           </label>
         </div>
       )}
@@ -449,6 +499,15 @@ export function App() {
               onChange={(e) => setMuteAdvisories(e.target.checked)}
             />
             Mute Advisories
+          </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
           </label>
         </div>
       )}
@@ -474,6 +533,15 @@ export function App() {
             />
             Mute Advisories
           </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
+          </label>
         </div>
 
         <div className="control-row">
@@ -496,6 +564,15 @@ export function App() {
               onChange={(e) => setMuteAdvisories(e.target.checked)}
             />
             Mute Advisories
+          </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
           </label>
         </div>
 
@@ -538,19 +615,37 @@ export function App() {
             />
             Mute Advisories
           </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
+          </label>
         </div>
       </section>
 
       <section className="radar-card">
-        <RadarView
-          selfNode={selfNode}
-          allNodes={allNodes}
-          nearbyIds={nearbyIds}
-          radiusMeters={radiusMeters}
-          bounds={bounds}
-          neighborGraph={neighborGraph}
-          showQuadtree={showQuadtree}
-        />
+        {useStreetMap ? (
+          <LeafletMobileMap
+            selfNode={selfNode}
+            allNodes={allNodes}
+            nearbyIds={nearbyIds}
+            radiusMeters={radiusMeters}
+          />
+        ) : (
+          <RadarView
+            selfNode={selfNode}
+            allNodes={allNodes}
+            nearbyIds={nearbyIds}
+            radiusMeters={radiusMeters}
+            bounds={bounds}
+            neighborGraph={neighborGraph}
+            showQuadtree={showQuadtree}
+          />
+        )}
         <div className="telemetry-strip">
           <span>
             <Navigation size={13} /> {lat.toFixed(4)}, {lng.toFixed(4)}
@@ -566,6 +661,15 @@ export function App() {
               onChange={(e) => setMuteAdvisories(e.target.checked)}
             />
             Mute Advisories
+          </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
           </label>
         </div>
       </section>
@@ -591,6 +695,15 @@ export function App() {
             />
             Mute Advisories
           </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
+          </label>
         </div>
                 <div className="nearby-stats">
                   <span>{Math.round(distance)}m</span>
@@ -602,6 +715,15 @@ export function App() {
               onChange={(e) => setMuteAdvisories(e.target.checked)}
             />
             Mute Advisories
+          </label>
+
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={useStreetMap}
+              onChange={(e) => setUseStreetMap(e.target.checked)}
+            />
+            Street Map
           </label>
         </div>
               </li>

@@ -25,6 +25,7 @@ import {
   type WarningAlert,
 } from '../../shared-dsa/voiceAlert';
 import { FleetMapCanvas } from './components/FleetMapCanvas';
+import { LeafletFleetMap } from './components/LeafletFleetMap';
 import {
   computePriorityScore,
   EmergencyPriorityQueue,
@@ -165,6 +166,7 @@ export function App() {
   const [radiusMeters, setRadiusMeters] = useState<number>(800);
   const [showQuadtree, setShowQuadtree] = useState<boolean>(true);
   const [showGraph, setShowGraph] = useState<boolean>(true);
+  const [useStreetMap, setUseStreetMap] = useState<boolean>(true);
   const [weights, setWeights] = useState<PriorityWeights>({
     tierWeight: 1,
     distanceWeight: 1,
@@ -559,21 +561,41 @@ export function App() {
               />
               Mesh Graph
             </label>
+            <label className="chk">
+              <input
+                type="checkbox"
+                checked={useStreetMap}
+                onChange={(e) => setUseStreetMap(e.target.checked)}
+              />
+              Street Map
+            </label>
           </div>
 
-          <FleetMapCanvas
-            centerLat={activeZone.lat}
-            centerLng={activeZone.lng}
-            radiusMeters={radiusMeters}
-            nodes={allNodes}
-            insideIds={insideIds}
-            bounds={bounds}
-            neighborGraph={neighborGraph}
-            trails={trailsSnapshot}
-            signals={signals}
-            showQuadtree={showQuadtree}
-            showGraph={showGraph}
-          />
+          {useStreetMap ? (
+            <LeafletFleetMap
+              centerLat={activeZone.lat}
+              centerLng={activeZone.lng}
+              radiusMeters={radiusMeters}
+              nodes={allNodes}
+              insideIds={insideIds}
+              trails={trailsSnapshot}
+              signals={signals}
+            />
+          ) : (
+            <FleetMapCanvas
+              centerLat={activeZone.lat}
+              centerLng={activeZone.lng}
+              radiusMeters={radiusMeters}
+              nodes={allNodes}
+              insideIds={insideIds}
+              bounds={bounds}
+              neighborGraph={neighborGraph}
+              trails={trailsSnapshot}
+              signals={signals}
+              showQuadtree={showQuadtree}
+              showGraph={showGraph}
+            />
+          )}
         </section>
 
         {/* Side Panels: Priority Queue & Signal Fleet */}
