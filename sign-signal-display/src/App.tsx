@@ -79,9 +79,10 @@ export function App() {
       bc.onmessage = (ev) => handleIncoming(ev.data);
     }
 
+    const wsHost = import.meta.env.VITE_SERVER_HOST || window.location.hostname;
     let ws: WebSocket | null = null;
     try {
-      ws = new WebSocket(`ws://${window.location.hostname}:8080`);
+      ws = new WebSocket(`ws://${wsHost}:8080`);
       ws.onmessage = (ev) => {
         try {
           handleIncoming(JSON.parse(ev.data));
@@ -187,9 +188,10 @@ export function App() {
       bc = new BroadcastChannel('dsa-car-node-mesh');
     }
 
+    const wsHost = import.meta.env.VITE_SERVER_HOST || window.location.hostname;
     let ws: WebSocket | null = null;
     try {
-      ws = new WebSocket(`ws://${window.location.hostname}:8080`);
+      ws = new WebSocket(`ws://${wsHost}:8080`);
     } catch {
       // Ignore if relay is not running
     }

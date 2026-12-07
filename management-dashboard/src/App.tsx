@@ -219,9 +219,10 @@ export function App() {
       bc.onmessage = (ev) => handleIncoming(ev.data);
     }
 
+    const wsHost = import.meta.env.VITE_SERVER_HOST || window.location.hostname;
     let ws: WebSocket | null = null;
     try {
-      ws = new WebSocket(`ws://${window.location.hostname}:8080`);
+      ws = new WebSocket(`ws://${wsHost}:8080`);
       ws.onmessage = (ev) => {
         try {
           handleIncoming(JSON.parse(ev.data));
@@ -543,6 +544,42 @@ export function App() {
                 ))}
               </ul>
             )}
+          </section>
+
+          <section className="panel">
+            <h2>Quick Connect (Mobile Node)</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=96x96&data=${encodeURIComponent(
+                  `http://${import.meta.env.VITE_SERVER_HOST || window.location.hostname}:5173`
+                )}`}
+                alt="Mobile Node QR"
+                width={84}
+                height={84}
+                style={{ borderRadius: 6, background: '#fff', padding: 4 }}
+              />
+              <div style={{ fontSize: 12 }}>
+                <div className="meta" style={{ marginBottom: 6 }}>
+                  Scan on phone (same Wi-Fi):
+                </div>
+                <code style={{ color: '#38bdf8', wordBreak: 'break-all' }}>
+                  http://{import.meta.env.VITE_SERVER_HOST || window.location.hostname}:5173
+                </code>
+                <div style={{ marginTop: 6 }}>
+                  <button
+                    className="btn-sm"
+                    type="button"
+                    onClick={() =>
+                      navigator.clipboard?.writeText(
+                        `http://${import.meta.env.VITE_SERVER_HOST || window.location.hostname}:5173`
+                      )
+                    }
+                  >
+                    Copy URL
+                  </button>
+                </div>
+              </div>
+            </div>
           </section>
 
           <section className="panel">

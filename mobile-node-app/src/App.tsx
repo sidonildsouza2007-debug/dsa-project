@@ -173,6 +173,7 @@ export function App() {
 
   // Peer comms (BroadcastChannel + optional WebSocket)
   useEffect(() => {
+    const wsHost = import.meta.env.VITE_SERVER_HOST || window.location.hostname;
     const comms = new NodeComms((msg: CommsMessage) => {
       if (msg.kind === 'SIGN_STATE') {
         setDetectedSign({
@@ -203,7 +204,7 @@ export function App() {
         );
       }
       setTick((t) => t + 1);
-    }, `ws://${window.location.hostname}:8080`);
+    }, `ws://${wsHost}:8080`);
     commsRef.current = comms;
     return () => comms.close();
   }, [nodeId]);
@@ -323,6 +324,18 @@ export function App() {
           <button onClick={() => setEmergencyBanner(null)} type="button">
             Dismiss
           </button>
+        </div>
+      )}
+
+      {gpsStatus === 'simulated' && (
+        <div className="gps-fallback-banner">
+          <span>Simulated GPS active (HTTP/LAN fallback). Steer node:</span>
+          <div className="steer-pad">
+            <button type="button" onClick={() => setLat((v) => v + 0.0005)}>N</button>
+            <button type="button" onClick={() => setLat((v) => v - 0.0005)}>S</button>
+            <button type="button" onClick={() => setLng((v) => v + 0.0005)}>E</button>
+            <button type="button" onClick={() => setLng((v) => v - 0.0005)}>W</button>
+          </div>
         </div>
       )}
 

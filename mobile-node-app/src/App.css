@@ -98,6 +98,34 @@ body {
   font-size: 13px;
 }
 
+.gps-fallback-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #0f172a;
+  border: 1px solid #334155;
+  color: #94a3b8;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
+.steer-pad {
+  display: flex;
+  gap: 4px;
+}
+
+.steer-pad button {
+  background: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .controls-card,
 .radar-card,
 .nearby-card {
