@@ -89,6 +89,15 @@ body {
   cursor: pointer;
 }
 
+.sign-detect-banner {
+  background: #1e293b;
+  border: 1px solid #f59e0b;
+  color: #fde047;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
 .controls-card,
 .radar-card,
 .nearby-card {

@@ -97,6 +97,12 @@ export function App() {
   const [simulateMovement, setSimulateMovement] = useState<boolean>(true);
   const [gpsStatus, setGpsStatus] = useState<'simulated' | 'live'>('simulated');
   const [emergencyBanner, setEmergencyBanner] = useState<string | null>(null);
+  const [detectedSign, setDetectedSign] = useState<{
+    signId: string;
+    mode: 'SIGNAL' | 'SIGN';
+    phase: string;
+    signText: string;
+  } | null>(null);
   const [packetLogs, setPacketLogs] = useState<PacketLog[]>([]);
   const [, setTick] = useState<number>(0);
 
@@ -168,6 +174,15 @@ export function App() {
   // Peer comms (BroadcastChannel + optional WebSocket)
   useEffect(() => {
     const comms = new NodeComms((msg: CommsMessage) => {
+      if (msg.kind === 'SIGN_STATE') {
+        setDetectedSign({
+          signId: msg.signId,
+          mode: msg.mode,
+          phase: msg.phase,
+          signText: msg.signText,
+        });
+        return;
+      }
       if (msg.node.id === nodeId) return;
       ttlMapRef.current.upsert(msg.node);
       if (msg.kind === 'EMERGENCY') {
@@ -193,13 +208,15 @@ export function App() {
     return () => comms.close();
   }, [nodeId]);
 
-  // Heartbeat broadcast + simulated movement + TTL cleanup
+  // Smooth heading-based movement + heartbeat broadcast + TTL cleanup
   useEffect(() => {
     const interval = setInterval(() => {
       if (simulateMovement) {
-        setLat((prev) => prev + (Math.random() - 0.5) * 0.0002);
-        setLng((prev) => prev + (Math.random() - 0.5) * 0.0002);
-        setHeading((h) => (h + Math.round((Math.random() - 0.5) * 16) + 360) % 360);
+        const rad = (heading * Math.PI) / 180;
+        const step = (speed / 3600) * 0.005;
+        setLat((prev) => prev + Math.cos(rad) * step);
+        setLng((prev) => prev + Math.sin(rad) * step);
+        setHeading((h) => (h + 2) % 360);
       }
 
       const currentSelf: CarNode = {
@@ -234,7 +251,7 @@ export function App() {
       });
 
       setTick((t) => t + 1);
-    }, 2000);
+    }, 600);
 
     return () => clearInterval(interval);
   }, [nodeId, vehicleType, lat, lng, speed, heading, emergencyActive, radiusMeters, simulateMovement]);
@@ -306,6 +323,17 @@ export function App() {
           <button onClick={() => setEmergencyBanner(null)} type="button">
             Dismiss
           </button>
+        </div>
+      )}
+
+      {detectedSign && (
+        <div className="sign-detect-banner">
+          <strong>{detectedSign.signId} ({detectedSign.mode}):</strong>{' '}
+          <span>
+            {detectedSign.mode === 'SIGNAL'
+              ? `Phase: ${detectedSign.phase}`
+              : detectedSign.signText}
+          </span>
         </div>
       )}
 

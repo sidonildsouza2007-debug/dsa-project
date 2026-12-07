@@ -10,7 +10,17 @@ export interface PacketLog {
 
 export type CommsMessage =
   | { kind: 'BEACON'; node: CarNode }
-  | { kind: 'EMERGENCY'; node: CarNode; etaSeconds: number };
+  | { kind: 'EMERGENCY'; node: CarNode; etaSeconds: number }
+  | {
+      kind: 'SIGN_STATE';
+      signId: string;
+      mode: 'SIGNAL' | 'SIGN';
+      phase: string;
+      signText: string;
+      lat: number;
+      lng: number;
+      timestamp: number;
+    };
 
 const CHANNEL_NAME = 'dsa-car-node-mesh';
 
@@ -50,7 +60,12 @@ export class NodeComms {
     if (typeof BroadcastChannel !== 'undefined') {
       this.bc = new BroadcastChannel(CHANNEL_NAME);
       this.bc.onmessage = (ev) => {
-        if (ev.data && (ev.data.kind === 'BEACON' || ev.data.kind === 'EMERGENCY')) {
+        if (
+          ev.data &&
+          (ev.data.kind === 'BEACON' ||
+            ev.data.kind === 'EMERGENCY' ||
+            ev.data.kind === 'SIGN_STATE')
+        ) {
           this.onMessageCb(ev.data as CommsMessage);
         }
       };
@@ -76,7 +91,11 @@ export class NodeComms {
       this.ws.onmessage = (ev) => {
         try {
           const parsed = JSON.parse(ev.data) as CommsMessage;
-          if (parsed.kind === 'BEACON' || parsed.kind === 'EMERGENCY') {
+          if (
+            parsed.kind === 'BEACON' ||
+            parsed.kind === 'EMERGENCY' ||
+            parsed.kind === 'SIGN_STATE'
+          ) {
             this.onMessageCb(parsed);
           }
         } catch {

@@ -27,9 +27,10 @@ const SIGNAL_LAT = 12.9716;
 const SIGNAL_LNG = 77.5946;
 
 const PRESET_SIGNS = [
-  'EMERGENCY VEHICLE APPROACHING - CLEAR LANE',
-  'MERGE RIGHT',
-  'SPEED LIMIT 40',
+  { id: 'CLEAR_LANE', text: 'EMERGENCY VEHICLE APPROACHING — CLEAR LANE', badge: 'ALERT' },
+  { id: 'MERGE_RIGHT', text: 'MERGE RIGHT', badge: 'MERGE' },
+  { id: 'SPEED_40', text: 'SPEED LIMIT 40 KM/H', badge: '40' },
+  { id: 'YIELD', text: 'YIELD TO EMERGENCY VEHICLES', badge: 'YIELD' },
 ];
 
 function DirectionArrow({ dir }: { dir: ApproachDirection }) {
@@ -46,7 +47,7 @@ export function App() {
   const [preemptionState, setPreemptionState] = useState<PreemptionState>('NORMAL');
   const [emergencies, setEmergencies] = useState<IncomingEmergency[]>([]);
   const [simOpen, setSimOpen] = useState<boolean>(false);
-  const [customSign, setCustomSign] = useState<string>(PRESET_SIGNS[0]);
+  const [customSign, setCustomSign] = useState<string>(PRESET_SIGNS[1].text);
 
   // Listen to BroadcastChannel + WebSocket relay from mobile-node-app / management-dashboard
   useEffect(() => {
@@ -164,6 +165,50 @@ export function App() {
       ? 'PREEMPT_GREEN'
       : normalPhase;
 
+  const activeSignText = topEmergency
+    ? 'EMERGENCY VEHICLE APPROACHING — CLEAR LANE'
+    : customSign;
+
+  // Broadcast active sign/signal state so mobile-node-app can detect it
+  useEffect(() => {
+    const payload = JSON.stringify({
+      kind: 'SIGN_STATE',
+      signId: 'SIG-CENTRAL',
+      mode,
+      phase: activePhase,
+      signText: activeSignText,
+      lat: SIGNAL_LAT,
+      lng: SIGNAL_LNG,
+      timestamp: Date.now(),
+    });
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      bc = new BroadcastChannel('dsa-car-node-mesh');
+    }
+
+    let ws: WebSocket | null = null;
+    try {
+      ws = new WebSocket(`ws://${window.location.hostname}:8080`);
+    } catch {
+      // Ignore if relay is not running
+    }
+
+    const sendState = () => {
+      bc?.postMessage(JSON.parse(payload));
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(payload);
+      }
+    };
+
+    const interval = setInterval(sendState, 1500);
+    return () => {
+      clearInterval(interval);
+      bc?.close();
+      ws?.close();
+    };
+  }, [mode, activePhase, activeSignText]);
+
   return (
     <div className={`display-shell state-${preemptionState.toLowerCase()}`}>
       <header className="display-header">
@@ -246,6 +291,9 @@ export function App() {
               </div>
             ) : (
               <div className="sign-board normal-sign">
+                <div className="sign-badge">
+                  {PRESET_SIGNS.find((s) => s.text === customSign)?.badge ?? 'SIGN'}
+                </div>
                 <div className="sign-text">{customSign}</div>
                 <div className="sign-sub">NORMAL CORRIDOR OPERATION</div>
               </div>
@@ -276,8 +324,8 @@ export function App() {
                 onChange={(e) => setCustomSign(e.target.value)}
               >
                 {PRESET_SIGNS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
+                  <option key={s.id} value={s.text}>
+                    {s.text}
                   </option>
                 ))}
               </select>

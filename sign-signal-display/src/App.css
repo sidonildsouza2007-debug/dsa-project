@@ -223,6 +223,17 @@ body {
   opacity: 0.9;
 }
 
+.sign-badge {
+  font-size: 40px;
+  font-weight: 900;
+  padding: 10px 28px;
+  border-radius: 999px;
+  border: 4px solid #f59e0b;
+  background: #1e293b;
+  color: #fde047;
+  letter-spacing: 0.06em;
+}
+
 .sim-drawer {
   background: #0f172a;
   border: 1px solid #334155;
