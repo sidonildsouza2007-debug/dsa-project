@@ -1,0 +1,10 @@
+{
+  "name": "DSA Car Node Mesh",
+  "short_name": "CarNode",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "description": "Mobile Car Node with Quadtree spatial indexing, TTL Hash Map, and Emergency Dispatch",
+  "icons": []
+}
