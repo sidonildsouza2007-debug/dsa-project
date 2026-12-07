@@ -6,6 +6,7 @@ import {
   Radio,
   ShieldAlert,
   Sliders,
+  Volume2,
 } from 'lucide-react';
 import {
   buildNeighborGraph,
@@ -15,6 +16,7 @@ import {
   type CarNode,
   type VehicleType,
 } from '../../shared-dsa/dsa';
+import { VoiceAlertEngine, type WarningAlert } from '../../shared-dsa/voiceAlert';
 import { DsaInspectorDrawer } from './components/DsaInspectorDrawer';
 import { RadarView } from './components/RadarView';
 import {
@@ -104,10 +106,14 @@ export function App() {
     signText: string;
   } | null>(null);
   const [packetLogs, setPacketLogs] = useState<PacketLog[]>([]);
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(false);
+  const [muteAdvisories, setMuteAdvisories] = useState<boolean>(false);
+  const [activeWarning, setActiveWarning] = useState<WarningAlert | null>(null);
   const [, setTick] = useState<number>(0);
 
   const ttlMapRef = useRef<TTLNodeMap>(new TTLNodeMap());
   const commsRef = useRef<NodeComms | null>(null);
+  const voiceRef = useRef<VoiceAlertEngine>(new VoiceAlertEngine());
 
   const addLog = (
     type: PacketLog['type'],
@@ -184,6 +190,19 @@ export function App() {
         });
         return;
       }
+      if (msg.kind === 'WARNING_ALERT') {
+        const alert = msg.alert;
+        if (alert.target === 'ALL' || alert.target === 'MOBILE' || alert.target === 'ZONE') {
+          if (muteAdvisories && alert.severity === 'ADVISORY') return;
+          setActiveWarning(alert);
+          if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+            navigator.vibrate([200, 100, 200]);
+          }
+          voiceRef.current.enqueue(alert);
+        }
+        return;
+      }
+      if (msg.kind === 'ALERT_ACK') return;
       if (msg.node.id === nodeId) return;
       ttlMapRef.current.upsert(msg.node);
       if (msg.kind === 'EMERGENCY') {
@@ -305,17 +324,69 @@ export function App() {
             <span className="node-meta">
               {nodeId} • {gpsStatus === 'live' ? 'Live GPS' : 'Simulated GPS'}
             </span>
-          </div>
+            <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
         </div>
-        <button
-          className="inspector-btn"
-          onClick={() => setInspectorOpen(true)}
-          type="button"
-        >
-          <Cpu size={16} />
-          <span>DSA Inspector</span>
-        </button>
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
+        </div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button
+            className="inspector-btn"
+            onClick={() => {
+              voiceRef.current.unlock();
+              setVoiceEnabled(true);
+            }}
+            type="button"
+          >
+            <Volume2 size={16} />
+            <span>{voiceEnabled ? 'Voice On' : 'Enable Audio'}</span>
+          </button>
+          <button
+            className="inspector-btn"
+            onClick={() => setInspectorOpen(true)}
+            type="button"
+          >
+            <Cpu size={16} />
+            <span>DSA</span>
+          </button>
+        </div>
       </header>
+
+      {activeWarning && (
+        <div className="emergency-banner" role="alert">
+          <AlertTriangle size={16} />
+          <span>
+            [{activeWarning.severity}] {activeWarning.message}
+          </span>
+          <button
+            onClick={() => {
+              commsRef.current?.broadcast({
+                kind: 'ALERT_ACK',
+                alertId: activeWarning.id,
+                nodeId,
+                timestamp: Date.now(),
+              });
+              setActiveWarning(null);
+            }}
+            type="button"
+          >
+            Acknowledge
+          </button>
+        </div>
+      )}
 
       {emergencyBanner && (
         <div className="emergency-banner" role="alert">
@@ -324,6 +395,14 @@ export function App() {
           <button onClick={() => setEmergencyBanner(null)} type="button">
             Dismiss
           </button>
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
         </div>
       )}
 
@@ -335,7 +414,23 @@ export function App() {
             <button type="button" onClick={() => setLat((v) => v - 0.0005)}>S</button>
             <button type="button" onClick={() => setLng((v) => v + 0.0005)}>E</button>
             <button type="button" onClick={() => setLng((v) => v - 0.0005)}>W</button>
-          </div>
+            <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
+        </div>
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
         </div>
       )}
 
@@ -347,6 +442,14 @@ export function App() {
               ? `Phase: ${detectedSign.phase}`
               : detectedSign.signText}
           </span>
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
         </div>
       )}
 
@@ -363,6 +466,14 @@ export function App() {
             <option value="fire">Fire</option>
             <option value="police">Police</option>
           </select>
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
         </div>
 
         <div className="control-row">
@@ -378,6 +489,14 @@ export function App() {
             value={radiusMeters}
             onChange={(e) => setRadiusMeters(Number(e.target.value))}
           />
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
         </div>
 
         <div className="toggle-row">
@@ -411,6 +530,14 @@ export function App() {
             />
             Simulate Motion
           </label>
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
         </div>
       </section>
 
@@ -432,6 +559,14 @@ export function App() {
           <span>
             Checked {metrics.candidatesChecked}/{metrics.totalNodes} ({metrics.queryTimeMs}ms)
           </span>
+          <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
         </div>
       </section>
 
@@ -448,11 +583,27 @@ export function App() {
                   <span className={`badge badge-${node.vehicleType}`}>
                     {node.vehicleType}
                   </span>
-                </div>
+                  <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
+        </div>
                 <div className="nearby-stats">
                   <span>{Math.round(distance)}m</span>
                   <span>{hops} hop</span>
-                </div>
+                  <label className="checkbox-lbl">
+            <input
+              type="checkbox"
+              checked={muteAdvisories}
+              onChange={(e) => setMuteAdvisories(e.target.checked)}
+            />
+            Mute Advisories
+          </label>
+        </div>
               </li>
             ))}
           </ul>

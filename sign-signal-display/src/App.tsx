@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -9,8 +9,10 @@ import {
   ChevronUp,
   Radio,
   TrafficCone,
+  Volume2,
 } from 'lucide-react';
 import { haversineDistance, type CarNode, type VehicleType } from '../../shared-dsa/dsa';
+import { VoiceAlertEngine, type WarningAlert } from '../../shared-dsa/voiceAlert';
 import {
   computePreemptionScore,
   PreemptionMinHeap,
@@ -48,10 +50,24 @@ export function App() {
   const [emergencies, setEmergencies] = useState<IncomingEmergency[]>([]);
   const [simOpen, setSimOpen] = useState<boolean>(false);
   const [customSign, setCustomSign] = useState<string>(PRESET_SIGNS[1].text);
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(false);
+  const voiceRef = useRef<VoiceAlertEngine>(new VoiceAlertEngine());
+  const prevStateRef = useRef<PreemptionState>('NORMAL');
 
   // Listen to BroadcastChannel + WebSocket relay from mobile-node-app / management-dashboard
   useEffect(() => {
-    const handleIncoming = (data: { kind?: string; node?: CarNode; etaSeconds?: number }) => {
+    const handleIncoming = (data: {
+      kind?: string;
+      node?: CarNode;
+      etaSeconds?: number;
+      alert?: WarningAlert;
+    }) => {
+      if (data?.kind === 'WARNING_ALERT' && data.alert) {
+        if (data.alert.target === 'ALL' || data.alert.target === 'SIGN') {
+          voiceRef.current.enqueue(data.alert);
+        }
+        return;
+      }
       if (data?.kind === 'EMERGENCY' && data?.node) {
         const node = data.node;
         const dist = haversineDistance(SIGNAL_LAT, SIGNAL_LNG, node.lat, node.lng);
@@ -146,6 +162,31 @@ export function App() {
     return () => clearInterval(timer);
   }, [emergencies.length]);
 
+  // Speak preemption state transitions
+  useEffect(() => {
+    const prev = prevStateRef.current;
+    if (prev !== preemptionState) {
+      if (preemptionState === 'EMERGENCY_ACTIVE') {
+        voiceRef.current.enqueue({
+          id: `sig-emg-${Date.now()}`,
+          severity: 'CRITICAL',
+          target: 'SIGN',
+          message: 'Priority override active. Emergency vehicle approaching. Yield right of way.',
+          timestamp: Date.now(),
+        });
+      } else if (preemptionState === 'NORMAL' && prev === 'RECOVERY') {
+        voiceRef.current.enqueue({
+          id: `sig-norm-${Date.now()}`,
+          severity: 'ADVISORY',
+          target: 'SIGN',
+          message: 'Emergency cleared. Normal traffic flow resumed.',
+          timestamp: Date.now(),
+        });
+      }
+      prevStateRef.current = preemptionState;
+    }
+  }, [preemptionState]);
+
   const injectEmergency = (vehicleType: VehicleType, distanceMeters: number, direction: ApproachDirection) => {
     const id = `${vehicleType.slice(0, 3)}-${Math.random().toString(36).slice(2, 5)}`;
     setEmergencies((prev) => [
@@ -223,6 +264,16 @@ export function App() {
         </div>
 
         <div className="mode-switch">
+          <button
+            type="button"
+            className={voiceEnabled ? 'active' : ''}
+            onClick={() => {
+              voiceRef.current.unlock();
+              setVoiceEnabled(true);
+            }}
+          >
+            <Volume2 size={16} /> {voiceEnabled ? 'Voice On' : 'Enable Audio'}
+          </button>
           <button
             type="button"
             className={mode === 'SIGNAL' ? 'active' : ''}

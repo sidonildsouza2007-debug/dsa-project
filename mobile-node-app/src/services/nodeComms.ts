@@ -1,4 +1,5 @@
 import type { CarNode } from '../../../shared-dsa/dsa';
+import type { WarningAlert } from '../../../shared-dsa/voiceAlert';
 
 export interface PacketLog {
   id: string;
@@ -20,7 +21,9 @@ export type CommsMessage =
       lat: number;
       lng: number;
       timestamp: number;
-    };
+    }
+  | { kind: 'WARNING_ALERT'; alert: WarningAlert }
+  | { kind: 'ALERT_ACK'; alertId: string; nodeId: string; timestamp: number };
 
 const CHANNEL_NAME = 'dsa-car-node-mesh';
 
@@ -64,7 +67,9 @@ export class NodeComms {
           ev.data &&
           (ev.data.kind === 'BEACON' ||
             ev.data.kind === 'EMERGENCY' ||
-            ev.data.kind === 'SIGN_STATE')
+            ev.data.kind === 'SIGN_STATE' ||
+            ev.data.kind === 'WARNING_ALERT' ||
+            ev.data.kind === 'ALERT_ACK')
         ) {
           this.onMessageCb(ev.data as CommsMessage);
         }
@@ -94,7 +99,9 @@ export class NodeComms {
           if (
             parsed.kind === 'BEACON' ||
             parsed.kind === 'EMERGENCY' ||
-            parsed.kind === 'SIGN_STATE'
+            parsed.kind === 'SIGN_STATE' ||
+            parsed.kind === 'WARNING_ALERT' ||
+            parsed.kind === 'ALERT_ACK'
           ) {
             this.onMessageCb(parsed);
           }

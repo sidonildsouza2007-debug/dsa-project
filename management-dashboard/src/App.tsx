@@ -3,10 +3,12 @@ import {
   Activity,
   AlertTriangle,
   Cpu,
+  Megaphone,
   Network,
   Radio,
   ShieldAlert,
   TrafficCone,
+  Volume2,
 } from 'lucide-react';
 import {
   buildNeighborGraph,
@@ -16,6 +18,12 @@ import {
   type BoundingBox,
   type CarNode,
 } from '../../shared-dsa/dsa';
+import {
+  VoiceAlertEngine,
+  type AlertSeverity,
+  type AlertTarget,
+  type WarningAlert,
+} from '../../shared-dsa/voiceAlert';
 import { FleetMapCanvas } from './components/FleetMapCanvas';
 import {
   computePriorityScore,
@@ -34,6 +42,17 @@ interface ZoneCenter {
   lng: number;
 }
 
+interface AlertRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  thresholdMeters: number;
+}
+
+interface AlertHistoryItem {
+  alert: WarningAlert;
+  acks: string[];
+}
 interface LogEntry {
   id: string;
   time: string;
@@ -153,11 +172,25 @@ export function App() {
   });
   const [signals, setSignals] = useState<SignalDisplay[]>(INITIAL_SIGNALS);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(false);
+  const [alertSeverity, setAlertSeverity] = useState<AlertSeverity>('HIGH');
+  const [alertTarget, setAlertTarget] = useState<AlertTarget>('ALL');
+  const [alertMessage, setAlertMessage] = useState<string>(
+    'Emergency vehicle approaching intersection, clear lane.'
+  );
+  const [alertHistory, setAlertHistory] = useState<AlertHistoryItem[]>([]);
+  const [rules, setRules] = useState<AlertRule[]>([
+    { id: 'rule-1', name: 'Emergency < 300m of Signal', enabled: true, thresholdMeters: 300 },
+    { id: 'rule-2', name: 'High Speed > 80 km/h', enabled: true, thresholdMeters: 80 },
+  ]);
   const [, setTick] = useState<number>(0);
 
   const ttlMapRef = useRef<TTLNodeMap>(new TTLNodeMap());
   const trailsRef = useRef<Record<string, RingBuffer<TrailPoint>>>({});
   const lastSpeedRef = useRef<Record<string, number>>({});
+  const voiceRef = useRef<VoiceAlertEngine>(new VoiceAlertEngine());
+  const bcRef = useRef<BroadcastChannel | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
 
   const activeZone = ZONES.find((z) => z.id === zoneId) ?? ZONES[0];
 
@@ -202,7 +235,23 @@ export function App() {
     pushLog('INFO', 'Dashboard initialized with 5 fleet nodes & 3 signal displays.');
 
     let bc: BroadcastChannel | null = null;
-    const handleIncoming = (data: { kind?: string; node?: CarNode }) => {
+    const handleIncoming = (data: {
+      kind?: string;
+      node?: CarNode;
+      alertId?: string;
+      nodeId?: string;
+    }) => {
+      if (data?.kind === 'ALERT_ACK' && data.alertId && data.nodeId) {
+        const ackNodeId = data.nodeId;
+        setAlertHistory((prev) =>
+          prev.map((item) =>
+            item.alert.id === data.alertId && !item.acks.includes(ackNodeId)
+              ? { ...item, acks: [...item.acks, ackNodeId] }
+              : item
+          )
+        );
+        return;
+      }
       if (data?.node) {
         const incoming = data.node;
         ttlMapRef.current.upsert(incoming);
@@ -217,12 +266,14 @@ export function App() {
     if (typeof BroadcastChannel !== 'undefined') {
       bc = new BroadcastChannel('dsa-car-node-mesh');
       bc.onmessage = (ev) => handleIncoming(ev.data);
+      bcRef.current = bc;
     }
 
     const wsHost = import.meta.env.VITE_SERVER_HOST || window.location.hostname;
     let ws: WebSocket | null = null;
     try {
       ws = new WebSocket(`ws://${wsHost}:8080`);
+      wsRef.current = ws;
       ws.onmessage = (ev) => {
         try {
           handleIncoming(JSON.parse(ev.data));
@@ -306,6 +357,29 @@ export function App() {
 
     return () => clearInterval(timer);
   }, []);
+
+  const broadcastWarning = (
+    severity: AlertSeverity,
+    target: AlertTarget,
+    message: string
+  ) => {
+    const alert: WarningAlert = {
+      id: `alt-${Date.now().toString(36)}`,
+      severity,
+      target,
+      message,
+      zoneId,
+      timestamp: Date.now(),
+    };
+    const payload = { kind: 'WARNING_ALERT', alert };
+    bcRef.current?.postMessage(payload);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify(payload));
+    }
+    voiceRef.current.enqueue(alert);
+    setAlertHistory((prev) => [{ alert, acks: [] }, ...prev.slice(0, 19)]);
+    pushLog('EMERGENCY', `Broadcast [${severity} → ${target}]: ${message}`);
+  };
 
   const triggerTestEmergency = () => {
     const id = `emg-${Math.random().toString(36).slice(2, 5)}`;
@@ -420,10 +494,23 @@ export function App() {
             </span>
           </div>
         </div>
-        <button className="btn-emergency" onClick={triggerTestEmergency} type="button">
-          <ShieldAlert size={16} />
-          <span>Trigger Test Emergency</span>
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            className="btn-sm"
+            onClick={() => {
+              voiceRef.current.unlock();
+              setVoiceEnabled(true);
+            }}
+            type="button"
+          >
+            <Volume2 size={15} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+            {voiceEnabled ? 'Voice On' : 'Enable Audio'}
+          </button>
+          <button className="btn-emergency" onClick={triggerTestEmergency} type="button">
+            <ShieldAlert size={16} />
+            <span>Trigger Test Emergency</span>
+          </button>
+        </div>
       </header>
 
       <div className="dash-grid">
@@ -609,6 +696,98 @@ export function App() {
           </section>
         </aside>
       </div>
+
+      {/* Alerts & Voice Broadcast Panel */}
+      <section className="panel">
+        <h2>
+          <Megaphone size={15} /> Alerts & Voice Broadcast
+        </h2>
+        <div className="panel-toolbar">
+          <select
+            value={alertSeverity}
+            onChange={(e) => setAlertSeverity(e.target.value as AlertSeverity)}
+          >
+            <option value="CRITICAL">CRITICAL</option>
+            <option value="HIGH">HIGH</option>
+            <option value="ADVISORY">ADVISORY</option>
+          </select>
+          <select
+            value={alertTarget}
+            onChange={(e) => setAlertTarget(e.target.value as AlertTarget)}
+          >
+            <option value="ALL">All Nodes</option>
+            <option value="MOBILE">Mobile Car Nodes</option>
+            <option value="SIGN">Sign / Signal Displays</option>
+            <option value="ZONE">Active Zone</option>
+          </select>
+          <input
+            type="text"
+            value={alertMessage}
+            onChange={(e) => setAlertMessage(e.target.value)}
+            style={{
+              flex: 1,
+              minWidth: 200,
+              background: '#0f172a',
+              color: '#e2e8f0',
+              border: '1px solid #334155',
+              borderRadius: 6,
+              padding: '6px 8px',
+            }}
+          />
+          <button
+            className="btn-emergency"
+            type="button"
+            onClick={() => broadcastWarning(alertSeverity, alertTarget, alertMessage)}
+          >
+            Broadcast Voice Alert
+          </button>
+        </div>
+
+        <div className="bottom-grid" style={{ marginTop: 8 }}>
+          <div>
+            <strong style={{ fontSize: 12 }}>Automated Alert Rules</strong>
+            <ul className="list" style={{ marginTop: 6 }}>
+              {rules.map((r) => (
+                <li key={r.id} className="list-item">
+                  <span>{r.name}</span>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      className="btn-sm"
+                      type="button"
+                      onClick={() =>
+                        setRules((prev) =>
+                          prev.map((x) => (x.id === r.id ? { ...x, enabled: !x.enabled } : x))
+                        )
+                      }
+                    >
+                      {r.enabled ? 'Enabled' : 'Disabled'}
+                    </button>
+                    <button
+                      className="btn-sm"
+                      type="button"
+                      onClick={() => setRules((prev) => prev.filter((x) => x.id !== r.id))}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div>
+            <strong style={{ fontSize: 12 }}>Alert History & Acks ({alertHistory.length})</strong>
+            <div className="log-console" style={{ height: 110, marginTop: 6 }}>
+              {alertHistory.map(({ alert, acks }) => (
+                <div key={alert.id} className="log-line">
+                  <span className="log-kind">[{alert.severity}→{alert.target}]</span>{' '}
+                  {alert.message} <span className="log-time">(Acks: {acks.length})</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Bottom Row: Node Table + Adjacency & Event Log Console */}
       <div className="bottom-grid">
