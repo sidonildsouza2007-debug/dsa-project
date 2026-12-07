@@ -202,22 +202,41 @@ export function App() {
     pushLog('INFO', 'Dashboard initialized with 5 fleet nodes & 3 signal displays.');
 
     let bc: BroadcastChannel | null = null;
+    const handleIncoming = (data: { kind?: string; node?: CarNode }) => {
+      if (data?.node) {
+        const incoming = data.node;
+        ttlMapRef.current.upsert(incoming);
+        recordTrailPoint(incoming);
+        if (data.kind === 'EMERGENCY') {
+          pushLog('EMERGENCY', `Live emergency beacon from ${incoming.id} (${incoming.vehicleType})`);
+        }
+        setTick((t) => t + 1);
+      }
+    };
+
     if (typeof BroadcastChannel !== 'undefined') {
       bc = new BroadcastChannel('dsa-car-node-mesh');
-      bc.onmessage = (ev) => {
-        if (ev.data?.node) {
-          const incoming = ev.data.node as CarNode;
-          ttlMapRef.current.upsert(incoming);
-          recordTrailPoint(incoming);
-          if (ev.data.kind === 'EMERGENCY') {
-            pushLog('EMERGENCY', `Live emergency beacon from ${incoming.id} (${incoming.vehicleType})`);
-          }
-          setTick((t) => t + 1);
-        }
-      };
+      bc.onmessage = (ev) => handleIncoming(ev.data);
     }
 
-    return () => bc?.close();
+    let ws: WebSocket | null = null;
+    try {
+      ws = new WebSocket(`ws://${window.location.hostname}:8080`);
+      ws.onmessage = (ev) => {
+        try {
+          handleIncoming(JSON.parse(ev.data));
+        } catch {
+          // Ignore malformed packets
+        }
+      };
+    } catch {
+      // Ignore WebSocket connection errors if relay is not running
+    }
+
+    return () => {
+      bc?.close();
+      ws?.close();
+    };
   }, []);
 
   // Fleet simulation tick + signal preemption check

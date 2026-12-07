@@ -1,0 +1,306 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronDown,
+  ChevronUp,
+  Radio,
+  TrafficCone,
+} from 'lucide-react';
+import { haversineDistance, type CarNode, type VehicleType } from '../../shared-dsa/dsa';
+import {
+  computePreemptionScore,
+  PreemptionMinHeap,
+  type ApproachDirection,
+  type IncomingEmergency,
+  type PreemptionState,
+} from './dsa/preemptionHeap';
+import './App.css';
+
+type DisplayMode = 'SIGNAL' | 'SIGN';
+type NormalPhase = 'GREEN' | 'YELLOW' | 'RED';
+
+const SIGNAL_LAT = 12.9716;
+const SIGNAL_LNG = 77.5946;
+
+const PRESET_SIGNS = [
+  'EMERGENCY VEHICLE APPROACHING - CLEAR LANE',
+  'MERGE RIGHT',
+  'SPEED LIMIT 40',
+];
+
+function DirectionArrow({ dir }: { dir: ApproachDirection }) {
+  if (dir === 'NORTH') return <ArrowUp size={56} />;
+  if (dir === 'SOUTH') return <ArrowDown size={56} />;
+  if (dir === 'EAST') return <ArrowRight size={56} />;
+  return <ArrowLeft size={56} />;
+}
+
+export function App() {
+  const [mode, setMode] = useState<DisplayMode>('SIGNAL');
+  const [normalPhase, setNormalPhase] = useState<NormalPhase>('GREEN');
+  const [countdown, setCountdown] = useState<number>(12);
+  const [preemptionState, setPreemptionState] = useState<PreemptionState>('NORMAL');
+  const [emergencies, setEmergencies] = useState<IncomingEmergency[]>([]);
+  const [simOpen, setSimOpen] = useState<boolean>(false);
+  const [customSign, setCustomSign] = useState<string>(PRESET_SIGNS[0]);
+
+  // Listen to BroadcastChannel + WebSocket relay from mobile-node-app / management-dashboard
+  useEffect(() => {
+    const handleIncoming = (data: { kind?: string; node?: CarNode; etaSeconds?: number }) => {
+      if (data?.kind === 'EMERGENCY' && data?.node) {
+        const node = data.node;
+        const dist = haversineDistance(SIGNAL_LAT, SIGNAL_LNG, node.lat, node.lng);
+        const eta = data.etaSeconds ?? Math.max(5, Math.round(dist / 15));
+        setEmergencies((prev) => {
+          const filtered = prev.filter((e) => e.id !== node.id);
+          return [
+            ...filtered,
+            {
+              id: node.id,
+              vehicleType: node.vehicleType,
+              distanceMeters: Math.round(dist),
+              etaSeconds: eta,
+              direction: 'NORTH',
+              lastUpdated: Date.now(),
+            },
+          ];
+        });
+      }
+    };
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      bc = new BroadcastChannel('dsa-car-node-mesh');
+      bc.onmessage = (ev) => handleIncoming(ev.data);
+    }
+
+    let ws: WebSocket | null = null;
+    try {
+      ws = new WebSocket(`ws://${window.location.hostname}:8080`);
+      ws.onmessage = (ev) => {
+        try {
+          handleIncoming(JSON.parse(ev.data));
+        } catch {
+          // Ignore malformed packets
+        }
+      };
+    } catch {
+      // Ignore WebSocket connection errors if relay is not running
+    }
+
+    return () => {
+      bc?.close();
+      ws?.close();
+    };
+  }, []);
+
+  // Build Min-Heap from active emergencies
+  const { sortedQueue, topEmergency } = useMemo(() => {
+    const heap = new PreemptionMinHeap();
+    emergencies.forEach((e) => heap.push(e));
+    return {
+      sortedQueue: heap.toSortedArray(),
+      topEmergency: heap.peek(),
+    };
+  }, [emergencies]);
+
+  // State Machine + Signal Countdown + Vehicle Approach Simulation
+  useEffect(() => {
+    const timer = setInterval(() => {
+      // Advance simulated approaching emergencies & prune passed ones
+      setEmergencies((prev) =>
+        prev
+          .map((e) => ({
+            ...e,
+            distanceMeters: Math.max(0, e.distanceMeters - 35),
+            etaSeconds: Math.max(0, e.etaSeconds - 1),
+          }))
+          .filter((e) => e.distanceMeters > 0 && Date.now() - e.lastUpdated < 30_000)
+      );
+
+      setPreemptionState((curr) => {
+        if (emergencies.length > 0) {
+          if (curr === 'NORMAL' || curr === 'RECOVERY') return 'PREEMPTING';
+          if (curr === 'PREEMPTING') return 'EMERGENCY_ACTIVE';
+          return 'EMERGENCY_ACTIVE';
+        } else {
+          if (curr === 'EMERGENCY_ACTIVE' || curr === 'PREEMPTING') return 'RECOVERY';
+          if (curr === 'RECOVERY') return 'NORMAL';
+          return 'NORMAL';
+        }
+      });
+
+      setCountdown((c) => {
+        if (c > 1) return c - 1;
+        setNormalPhase((p) => (p === 'GREEN' ? 'YELLOW' : p === 'YELLOW' ? 'RED' : 'GREEN'));
+        return 10;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [emergencies.length]);
+
+  const injectEmergency = (vehicleType: VehicleType, distanceMeters: number, direction: ApproachDirection) => {
+    const id = `${vehicleType.slice(0, 3)}-${Math.random().toString(36).slice(2, 5)}`;
+    setEmergencies((prev) => [
+      ...prev,
+      {
+        id,
+        vehicleType,
+        distanceMeters,
+        etaSeconds: Math.max(4, Math.round(distanceMeters / 20)),
+        direction,
+        lastUpdated: Date.now(),
+      },
+    ]);
+  };
+
+  const activePhase: NormalPhase | 'PREEMPT_GREEN' =
+    preemptionState === 'EMERGENCY_ACTIVE' || preemptionState === 'PREEMPTING'
+      ? 'PREEMPT_GREEN'
+      : normalPhase;
+
+  return (
+    <div className={`display-shell state-${preemptionState.toLowerCase()}`}>
+      <header className="display-header">
+        <div className="header-left">
+          <Radio size={20} className="accent" />
+          <span className="station-id">CORRIDOR NODE • SIG-CENTRAL</span>
+          <span className={`state-pill pill-${preemptionState.toLowerCase()}`}>
+            {preemptionState.replace('_', ' ')}
+          </span>
+        </div>
+
+        <div className="mode-switch">
+          <button
+            type="button"
+            className={mode === 'SIGNAL' ? 'active' : ''}
+            onClick={() => setMode('SIGNAL')}
+          >
+            <TrafficCone size={16} /> Traffic Signal
+          </button>
+          <button
+            type="button"
+            className={mode === 'SIGN' ? 'active' : ''}
+            onClick={() => setMode('SIGN')}
+          >
+            <AlertTriangle size={16} /> Road Sign
+          </button>
+          <button
+            type="button"
+            className="sim-toggle"
+            onClick={() => setSimOpen((v) => !v)}
+          >
+            Simulator {simOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </button>
+        </div>
+      </header>
+
+      <main className="display-stage">
+        {mode === 'SIGNAL' ? (
+          <div className="signal-stage">
+            <div className="signal-housing">
+              <div className={`lamp red ${activePhase === 'RED' ? 'lit' : ''}`} />
+              <div className={`lamp yellow ${activePhase === 'YELLOW' ? 'lit' : ''}`} />
+              <div
+                className={`lamp green ${
+                  activePhase === 'GREEN' || activePhase === 'PREEMPT_GREEN' ? 'lit' : ''
+                } ${activePhase === 'PREEMPT_GREEN' ? 'preempt-pulse' : ''}`}
+              />
+            </div>
+
+            <div className="signal-info">
+              <div className="phase-title">
+                {activePhase === 'PREEMPT_GREEN' ? 'EMERGENCY PRIORITY GREEN' : `${activePhase} PHASE`}
+              </div>
+              <div className="countdown-big">
+                {activePhase === 'PREEMPT_GREEN' ? 'HOLD' : `${countdown}s`}
+              </div>
+              {topEmergency && (
+                <div className="preempt-banner">
+                  <AlertTriangle size={28} />
+                  <span>
+                    {topEmergency.vehicleType.toUpperCase()} ({topEmergency.id}) •{' '}
+                    {topEmergency.distanceMeters}m • ETA {topEmergency.etaSeconds}s
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="sign-stage">
+            {topEmergency ? (
+              <div className="sign-board emergency-sign">
+                <DirectionArrow dir={topEmergency.direction} />
+                <div className="sign-text">
+                  EMERGENCY VEHICLE APPROACHING — CLEAR LANE
+                </div>
+                <div className="sign-sub">
+                  {topEmergency.vehicleType.toUpperCase()} ({topEmergency.id}) •{' '}
+                  {topEmergency.distanceMeters}m • ETA {topEmergency.etaSeconds}s
+                </div>
+              </div>
+            ) : (
+              <div className="sign-board normal-sign">
+                <div className="sign-text">{customSign}</div>
+                <div className="sign-sub">NORMAL CORRIDOR OPERATION</div>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {simOpen && (
+        <section className="sim-drawer">
+          <div className="sim-controls">
+            <strong>Manual Test / Simulator:</strong>
+            <button type="button" onClick={() => injectEmergency('ambulance', 450, 'NORTH')}>
+              + Ambulance (450m N)
+            </button>
+            <button type="button" onClick={() => injectEmergency('fire', 320, 'EAST')}>
+              + Fire Truck (320m E)
+            </button>
+            <button type="button" onClick={() => injectEmergency('police', 280, 'WEST')}>
+              + Police (280m W)
+            </button>
+            <button type="button" onClick={() => setEmergencies([])}>
+              Clear Queue
+            </button>
+            {mode === 'SIGN' && (
+              <select
+                value={customSign}
+                onChange={(e) => setCustomSign(e.target.value)}
+              >
+                {PRESET_SIGNS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="heap-view">
+            <strong>Preemption Min-Heap ({sortedQueue.length}):</strong>{' '}
+            {sortedQueue.length === 0
+              ? 'Empty (Normal Cycle)'
+              : sortedQueue
+                  .map(
+                    (e, i) =>
+                      `#${i + 1} ${e.id} [${e.vehicleType}, ${e.distanceMeters}m, score=${computePreemptionScore(
+                        e
+                      )}]`
+                  )
+                  .join('  →  ')}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export default App;

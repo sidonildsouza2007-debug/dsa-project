@@ -188,7 +188,7 @@ export function App() {
         );
       }
       setTick((t) => t + 1);
-    });
+    }, `ws://${window.location.hostname}:8080`);
     commsRef.current = comms;
     return () => comms.close();
   }, [nodeId]);
