@@ -26,6 +26,8 @@ export class VoiceAlertEngine {
   private cooldownMs: number;
   private isSpeaking = false;
   private currentSeverity: AlertSeverity | null = null;
+  private utteranceToken = 0;
+  private audioCtx: AudioContext | null = null;
 
   public enabled = false;
   public muted = false;
@@ -44,11 +46,15 @@ export class VoiceAlertEngine {
   enqueue(alert: WarningAlert): boolean {
     const key = `${alert.severity}:${alert.message}`;
     const now = Date.now();
+    for (const [k, ts] of this.cooldownMap.entries()) {
+      if (now - ts >= this.cooldownMs) {
+        this.cooldownMap.delete(k);
+      }
+    }
     const lastSpoken = this.cooldownMap.get(key);
     if (lastSpoken !== undefined && now - lastSpoken < this.cooldownMs) {
       return false;
     }
-    this.cooldownMap.set(key, now);
 
     // Interrupt lower-priority speech if a CRITICAL alert arrives
     if (
@@ -58,6 +64,7 @@ export class VoiceAlertEngine {
       typeof window !== 'undefined' &&
       'speechSynthesis' in window
     ) {
+      this.utteranceToken++;
       window.speechSynthesis.cancel();
       this.isSpeaking = false;
     }
@@ -77,21 +84,27 @@ export class VoiceAlertEngine {
       return;
     }
 
+    const key = `${next.severity}:${next.message}`;
+    this.cooldownMap.set(key, Date.now());
+
     this.isSpeaking = true;
     this.currentSeverity = next.severity;
     this.playChime(next.severity);
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
+        const token = ++this.utteranceToken;
         const utter = new SpeechSynthesisUtterance(next.message);
         utter.volume = this.volume;
         utter.rate = this.rate;
         utter.onend = () => {
+          if (token !== this.utteranceToken) return;
           this.isSpeaking = false;
           this.currentSeverity = null;
           this.processNext();
         };
         utter.onerror = () => {
+          if (token !== this.utteranceToken) return;
           this.isSpeaking = false;
           this.currentSeverity = null;
           this.processNext();
@@ -112,11 +125,17 @@ export class VoiceAlertEngine {
 
   private playChime(severity: AlertSeverity): void {
     try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      if (!this.audioCtx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        this.audioCtx = new AudioCtx();
+      }
+      if (this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume();
+      }
+      const ctx = this.audioCtx;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = severity === 'CRITICAL' ? 'sawtooth' : 'sine';
@@ -143,13 +162,16 @@ export class VoiceAlertEngine {
     return top;
   }
 
+  private compareAlerts(a: WarningAlert, b: WarningAlert): number {
+    const rankDiff = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];
+    if (rankDiff !== 0) return rankDiff;
+    return a.timestamp - b.timestamp;
+  }
+
   private bubbleUp(idx: number): void {
     while (idx > 0) {
       const parent = Math.floor((idx - 1) / 2);
-      if (
-        SEVERITY_RANK[this.heap[idx].severity] >=
-        SEVERITY_RANK[this.heap[parent].severity]
-      ) {
+      if (this.compareAlerts(this.heap[idx], this.heap[parent]) >= 0) {
         break;
       }
       [this.heap[idx], this.heap[parent]] = [this.heap[parent], this.heap[idx]];
@@ -163,16 +185,10 @@ export class VoiceAlertEngine {
       let smallest = idx;
       const l = 2 * idx + 1;
       const r = 2 * idx + 2;
-      if (
-        l < len &&
-        SEVERITY_RANK[this.heap[l].severity] < SEVERITY_RANK[this.heap[smallest].severity]
-      ) {
+      if (l < len && this.compareAlerts(this.heap[l], this.heap[smallest]) < 0) {
         smallest = l;
       }
-      if (
-        r < len &&
-        SEVERITY_RANK[this.heap[r].severity] < SEVERITY_RANK[this.heap[smallest].severity]
-      ) {
+      if (r < len && this.compareAlerts(this.heap[r], this.heap[smallest]) < 0) {
         smallest = r;
       }
       if (smallest === idx) break;

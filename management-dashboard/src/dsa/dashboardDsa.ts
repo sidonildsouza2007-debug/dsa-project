@@ -8,22 +8,33 @@ export interface TrailPoint {
 }
 
 export class RingBuffer<T> {
-  private buffer: T[] = [];
+  private buffer: Array<T | undefined>;
   private capacity: number;
+  private head = 0;
+  private count = 0;
 
   constructor(capacity = 12) {
     this.capacity = capacity;
+    this.buffer = new Array<T | undefined>(capacity);
   }
 
   push(item: T): void {
-    if (this.buffer.length >= this.capacity) {
-      this.buffer.shift();
+    const idx = (this.head + this.count) % this.capacity;
+    if (this.count < this.capacity) {
+      this.buffer[idx] = item;
+      this.count++;
+    } else {
+      this.buffer[this.head] = item;
+      this.head = (this.head + 1) % this.capacity;
     }
-    this.buffer.push(item);
   }
 
   toArray(): T[] {
-    return [...this.buffer];
+    const out: T[] = [];
+    for (let i = 0; i < this.count; i++) {
+      out.push(this.buffer[(this.head + i) % this.capacity] as T);
+    }
+    return out;
   }
 }
 

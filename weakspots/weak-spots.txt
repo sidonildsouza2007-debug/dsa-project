@@ -1,0 +1,56 @@
+CODEBASE WEAK SPOTS & BUG REPORT
+Target: C:\Users\sidon\OneDrive\Desktop\DSA Project\reference
+========================================================================
+
+1. CRITICAL / FUNCTIONAL BUGS
+------------------------------------------------------------------------
+[dsa-engine.js:54-73] Quadtree infinite recursion on duplicate/coincident points
+  - `Quadtree.insert(point)` has no `maxDepth` limit. If more than `capacity` (4) points share the exact same `(x, y)` coordinates, `subdivide()` will recurse infinitely and throw a `RangeError: Maximum call stack size exceeded`.
+  - Fix: Add a `maxDepth` parameter (e.g., `maxDepth = 8`) and stop subdividing when `this.depth >= maxDepth`.
+
+[dsa-engine.js:189-216] MinPriorityQueue is missing `pop()` / `extractMin()`
+  - `MinPriorityQueue` only implements `clear()`, `push()`, `peek()`, and `_heapifyUp()`. There is no `pop()` or `_heapifyDown()`, so it cannot actually dequeue items in priority order (it relies on `simulation.js` clearing and rebuilding the entire heap every frame).
+
+[simulation.js:150-170] Scenario D speed never recovers after leaving a Traffic Sign
+  - When `car` enters a sign's radius, `car.vx` is overwritten with `dir * matched.limit`. When it exits the sign's radius (`matched === null`), its speed stays at the last sign's limit forever instead of returning to a default cruising speed.
+  - Also, `simState.trafficSigns` are only positioned along `iy` (`simState.intersection.y`), and `car` in Scenario D only moves horizontally, which works initially, but if `resizeCanvas()` runs, `trafficSigns` coordinates are not updated.
+
+[simulation.js:263-267] Quadtree rebuilt every frame even when paused, and `bruteForceRangeQuery` includes pruned nodes
+  - `drawAndMeasure()` runs `bruteForceRangeQuery(simState.nodes, ...)` on all `simState.nodes` including `n.pruned === true` nodes, whereas Quadtree skips `if (!n.pruned) qt.insert(n)`. In Scenario B, after nodes are pruned by TTL, Brute-Force and Quadtree can return different `inRange` counts.
+
+[video-presenter.js:5, 60-64, 66-127] `autoDemoTimers` is never populated; `stopAutoDemo()` cannot cancel in-progress `setTimeout`s
+  - `speakCaption()` and `showCaption()` use bare `setTimeout(onDone, ...)` without pushing timer IDs into `autoDemoTimers`. Calling `stopAutoDemo()` or clicking "Run Auto-Demo" again while a previous `setTimeout` is pending will cause overlapping/ghost demo steps.
+
+[video-presenter.js:69-71] Auto-Demo mutates `simState.running` and `simState.speed` without updating UI controls
+  - `runAutoDemo60s()` sets `simState.running = true`, but does not update `#btnPlayPause` text (`⏸ Pause` vs `▶ Play`).
+
+
+2. PERFORMANCE & SCALABILITY WEAK SPOTS
+------------------------------------------------------------------------
+[simulation.js:290-301] O(V^2) / O(E * V) node lookup in Scenario B P2P edge rendering
+  - Inside `drawAndMeasure()`, for every edge `(id, nid)` in `adjList`, it calls `simState.nodes.find(n => n.id === id)` and `simState.nodes.find(n => n.id === nid)`.
+  - Fix: Build a `Map<id, node>` once per frame instead of linear `.find()` inside nested loops.
+
+[simulation.js:393-395] Priority Queue display reads raw heap array instead of sorted order
+  - `simState.pq.heap.map(...)` prints the internal binary heap array, which is only partially ordered (not sorted by priority/ETA beyond the root).
+
+
+3. BROWSER COMPATIBILITY & ROBUSTNESS
+------------------------------------------------------------------------
+[simulation.js:251] `ctx.roundRect(...)` compatibility
+  - `CanvasRenderingContext2D.roundRect()` is relatively modern and may throw in older browsers or headless/embedded webviews without a fallback.
+
+[simulation.js:30-39] `resizeCanvas()` does not clamp `centerNode` or `nodes` inside the new bounds
+  - If the window shrinks or Video Mode toggles split-screen, `centerNode` or vehicles can end up outside `[0, canvas.width] x [0, canvas.height]`. `centerNode` is only initialized if `!simState.centerNode.x`, which is never falsy after initialization.
+
+[simulation.js:121-135] `dt` when tab is backgrounded / resumed
+  - `dt` is clamped to `0.05 * simState.speed` in `loop()`, which is good, but `btnStep` hardcodes `stepSimulation(0.1)` regardless of `simState.speed`.
+
+[video-presenter.js:7-31] `speechSynthesis` reliability
+  - In several browsers (Chrome/Edge), `speechSynthesis` can stall silently if called without a recent user gesture or if a long utterance is queued, and `onend` may never fire—leaving `runAutoDemo60s()` stuck on a step if `utter.onend` / `utter.onerror` never triggers. A fallback timeout should guard `finish()`.
+
+
+4. GIT / REPO HYGIENE
+------------------------------------------------------------------------
+[.gitignore] `reference/` is already ignored in `C:\Users\sidon\OneDrive\Desktop\DSA Project\.gitignore`.
+  - Any `.txt` file placed inside `reference/` (including this `weak-spots.txt`) is automatically excluded from `git status` and `git push`.

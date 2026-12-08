@@ -1,0 +1,5 @@
+# Reference simulation & video demo folder (excluded from git push)
+reference/
+prompts/
+structrures implemented/
+

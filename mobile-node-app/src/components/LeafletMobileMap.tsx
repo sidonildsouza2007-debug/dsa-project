@@ -54,42 +54,97 @@ export const LeafletMobileMap: React.FC<LeafletMobileMapProps> = ({
     mapRef.current?.panTo([selfNode.lat, selfNode.lng], { animate: true });
   }, [selfNode.lat, selfNode.lng]);
 
+  const radiusCircleRef = useRef<L.Circle | null>(null);
+  const markersRef = useRef<Map<string, L.CircleMarker>>(new Map());
+  const emergencyRingsRef = useRef<Map<string, L.CircleMarker>>(new Map());
+
+  const escapeHtml = (str: string) =>
+    str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
   useEffect(() => {
     const group = layerGroupRef.current;
     if (!group) return;
-    group.clearLayers();
 
-    L.circle([selfNode.lat, selfNode.lng], {
-      radius: radiusMeters,
-      color: '#22d3ee',
-      weight: 1.5,
-      fillColor: '#22d3ee',
-      fillOpacity: 0.06,
-    }).addTo(group);
+    if (!radiusCircleRef.current) {
+      radiusCircleRef.current = L.circle([selfNode.lat, selfNode.lng], {
+        radius: radiusMeters,
+        color: '#22d3ee',
+        weight: 1.5,
+        fillColor: '#22d3ee',
+        fillOpacity: 0.06,
+      }).addTo(group);
+    } else {
+      radiusCircleRef.current.setLatLng([selfNode.lat, selfNode.lng]);
+      radiusCircleRef.current.setRadius(radiusMeters);
+    }
 
+    const activeIds = new Set<string>();
     allNodes.forEach((n) => {
+      activeIds.add(n.id);
       const isSelf = n.id === selfNode.id;
       const inside = nearbyIds.has(n.id);
+      const popupHtml = `<strong>${escapeHtml(n.id)}</strong> (${escapeHtml(n.vehicleType)})<br/>${Math.round(n.speed)} km/h`;
+
+      const existingRing = emergencyRingsRef.current.get(n.id);
       if (n.emergencyActive) {
-        L.circleMarker([n.lat, n.lng], {
-          radius: 12,
-          color: '#f43f5e',
-          weight: 2,
-          dashArray: '3 2',
-          fillOpacity: 0,
-        }).addTo(group);
+        if (!existingRing) {
+          const ring = L.circleMarker([n.lat, n.lng], {
+            radius: 12,
+            color: '#f43f5e',
+            weight: 2,
+            dashArray: '3 2',
+            fillOpacity: 0,
+          }).addTo(group);
+          emergencyRingsRef.current.set(n.id, ring);
+        } else {
+          existingRing.setLatLng([n.lat, n.lng]);
+        }
+      } else if (existingRing) {
+        group.removeLayer(existingRing);
+        emergencyRingsRef.current.delete(n.id);
       }
 
-      L.circleMarker([n.lat, n.lng], {
-        radius: isSelf ? 8 : inside ? 6 : 4,
-        color: isSelf ? '#22d3ee' : '#0b101b',
-        weight: 2,
-        fillColor: VEHICLE_COLORS[n.vehicleType],
-        fillOpacity: isSelf || inside ? 0.95 : 0.45,
-      })
-        .bindPopup(`<strong>${n.id}</strong> (${n.vehicleType})<br/>${n.speed} km/h`)
-        .addTo(group);
+      const existingMarker = markersRef.current.get(n.id);
+      if (!existingMarker) {
+        const marker = L.circleMarker([n.lat, n.lng], {
+          radius: isSelf ? 8 : inside ? 6 : 4,
+          color: isSelf ? '#22d3ee' : '#0b101b',
+          weight: 2,
+          fillColor: VEHICLE_COLORS[n.vehicleType],
+          fillOpacity: isSelf || inside ? 0.95 : 0.45,
+        })
+          .bindPopup(popupHtml)
+          .addTo(group);
+        markersRef.current.set(n.id, marker);
+      } else {
+        existingMarker.setLatLng([n.lat, n.lng]);
+        existingMarker.setStyle({
+          radius: isSelf ? 8 : inside ? 6 : 4,
+          color: isSelf ? '#22d3ee' : '#0b101b',
+          fillColor: VEHICLE_COLORS[n.vehicleType],
+          fillOpacity: isSelf || inside ? 0.95 : 0.45,
+        });
+        existingMarker.setPopupContent(popupHtml);
+      }
     });
+
+    for (const [id, marker] of markersRef.current.entries()) {
+      if (!activeIds.has(id)) {
+        group.removeLayer(marker);
+        markersRef.current.delete(id);
+      }
+    }
+    for (const [id, ring] of emergencyRingsRef.current.entries()) {
+      if (!activeIds.has(id)) {
+        group.removeLayer(ring);
+        emergencyRingsRef.current.delete(id);
+      }
+    }
   }, [selfNode, allNodes, nearbyIds, radiusMeters]);
 
   return (

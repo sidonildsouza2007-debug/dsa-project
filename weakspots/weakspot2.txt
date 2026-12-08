@@ -1,0 +1,90 @@
+DSA Project - Weak Spots Report
+================================
+
+1. CRITICAL BUGS & REACT STATE ISSUES
+-------------------------------------
+- Stale `useMemo` dependencies (data doesn't update):
+  * management-dashboard/src/App.tsx (L188, L425-484): `tick` is discarded (`const [, setTick] = useState(0)`) and omitted from the `useMemo` dependency array `[activeZone, radiusMeters, signals, weights]`. Incoming WebSocket/BroadcastChannel packets, simulation ticks, and `triggerTestEmergency()` mutate `ttlMapRef.current` and `trailsRef.current` without recomputing `allNodes`, `insideIds`, `metrics`, `bounds`, `neighborGraph`, `trailsSnapshot`, or `emergencyQueue`.
+  * mobile-node-app/src/App.tsx (L282-317): `useMemo` depends only on `[selfNode, radiusMeters]`, so if `selfNode` is stationary, incoming peer updates and `pruneOffline` calls do not recompute `allNodes`, `nearbyNodes`, or `neighborGraph`.
+
+- Side effects / nested `setState` inside state updaters (React StrictMode bugs):
+  * management-dashboard/src/App.tsx (L320-355): `pushLog` (which calls `setLogs`) is invoked synchronously inside `setSignals((prevSignals) => ...)`.
+  * sign-signal-display/src/App.tsx (L155-159): `setNormalPhase(...)` is called inside `setCountdown((c) => ...)`, which can double-invoke and skip phases in StrictMode.
+
+- Stale closure on `muteAdvisories`:
+  * mobile-node-app/src/App.tsx (L183-231): The `NodeComms` `useEffect` only depends on `[nodeId]`, capturing `muteAdvisories` as `false` forever—toggling Mute Advisories in the UI has no effect on incoming alerts.
+
+- Simulated movement overwrites live GPS:
+  * mobile-node-app/src/App.tsx (L160-180, L234-242): `simulateMovement` defaults to `true` and is never disabled when `gpsStatus` becomes `'live'`, so the 600ms interval overwrites real `watchPosition` coordinates.
+
+- Duplicated JSX checkboxes:
+  * mobile-node-app/src/App.tsx (L332-366, etc.): The `Mute Advisories` and `Street Map` checkboxes are copy-pasted 11 times across unrelated UI sections, including inside every `nearbyNodes.map` item.
+
+- Unused state (`rules`):
+  * management-dashboard/src/App.tsx (L184-187, L770-798): `rules` ("Automated Alert Rules") can be toggled/deleted in the UI, but is never evaluated anywhere in the simulation or alert logic.
+
+
+2. DSA & ALGORITHMIC WEAK SPOTS
+-------------------------------
+- Infinite recursion / stack overflow in `Quadtree.insert`:
+  * shared-dsa/dsa.ts (L124-149): No `maxDepth` or minimum cell-size guard. Inserting 5 (`capacity + 1`) nodes with identical `(lat, lng)` coordinates recurses until `RangeError: Maximum call stack size exceeded`.
+
+- Pole singularity in `metersToLngDeg`:
+  * shared-dsa/dsa.ts (L61-66): Dividing by `Math.cos((lat * Math.PI) / 180)` produces `Infinity`/`NaN` at `lat = ±90`.
+
+- O(n) overhead in `Quadtree.queryRadius` & inaccurate metric:
+  * shared-dsa/dsa.ts (L215): Calls `this.getAllBounds()` on every query, degrading complexity from O(log n + k) to O(n). Also, `subdivisionsVisited++` (L184-186) increments before the intersection check, counting pruned quadrants.
+
+- Memory leak in `TTLNodeMap`:
+  * shared-dsa/dsa.ts (L220-245): `pruneOffline` only marks `status = 'offline'` and never deletes expired entries from `this.map`.
+
+- O(n^2) `buildNeighborGraph`:
+  * shared-dsa/dsa.ts (L253-276): Computes all-pairs Haversine distances instead of querying the `Quadtree`, and silently overwrites `adj[n.id]` on duplicate IDs.
+
+- Incomplete / O(N) auxiliary DSAs:
+  * management-dashboard/src/dsa/dashboardDsa.ts (L18-23): `RingBuffer.push` uses `this.buffer.shift()` (O(N)) instead of a circular index.
+  * sign-signal-display/src/dsa/preemptionHeap.ts (L35-66): `PreemptionMinHeap` has no `pop()` / `sinkDown()` and `toSortedArray()` just runs `Array.prototype.sort`.
+  * shared-dsa/voiceAlert.ts (L146-182): Min-heap compares only `SEVERITY_RANK` with no `timestamp` tie-breaker for FIFO ordering within the same severity.
+
+
+3. WEBSOCKET, NETWORKING & SECURITY
+-----------------------------------
+- Relay server crashes & DoS exposure:
+  * relay-server/server.js (L5, L19-28): No `'error'` listeners on `wss` or `ws` (unhandled socket errors crash Node), no `maxPayload` limit/schema validation/rate limiting, and no ping/pong heartbeat to clean up dead connections.
+
+- No reconnection, `onerror` handling, or `wss://` support:
+  * mobile-node-app/src/services/nodeComms.ts (L84-115), management-dashboard/src/App.tsx (L276-288), and sign-signal-display/src/App.tsx (L92-116): None implement WebSocket reconnection/backoff or `onerror` handlers, and all hardcode `ws://${wsHost}:8080` (blocked on `https://` pages).
+
+- Duplicate WebSocket connections on every state change:
+  * sign-signal-display/src/App.tsx (L227-252): Opens a second WebSocket + BroadcastChannel in a `useEffect` depending on `[mode, activePhase, activeSignText]`, tearing down and reopening the socket on every phase/sign change.
+
+- XSS in Leaflet popup & unchecked `JSON.parse`:
+  * mobile-node-app/src/components/LeafletMobileMap.tsx (L90): Unescaped `n.id` from incoming packets is interpolated into `.bindPopup(...)` HTML.
+  * mobile-node-app/src/services/nodeComms.ts (L98-107): `JSON.parse` only checks `parsed.kind`, not whether `parsed.node` fields (`id`, `lat`, `lng`) are valid.
+
+
+4. RESOURCE LEAKS & BROWSER API EDGE CASES
+------------------------------------------
+- `AudioContext` leak:
+  * shared-dsa/voiceAlert.ts (L113-133) and mobile-node-app/src/services/nodeComms.ts (L30-52): Create a `new AudioContext()` on every alert/chime and never close it (browsers cap active contexts at ~6).
+
+- Voice alert race & cooldown bug:
+  * shared-dsa/voiceAlert.ts (L44-98): Records cooldowns even when muted/disabled, never evicts `cooldownMap`, and has an async `onerror`/`onend` race when `CRITICAL` alerts call `speechSynthesis.cancel()`.
+
+- Unbounded refs & DOM churn:
+  * management-dashboard/src/App.tsx (L191-192): `trailsRef` / `lastSpeedRef` never prune expired nodes.
+  * mobile-node-app/src/components/LeafletMobileMap.tsx (L57-93): Clears and recreates all Leaflet layers every 600ms.
+
+- Geolocation `NaN` & `vibrate`:
+  * mobile-node-app/src/App.tsx (L162-178, L200-202): Doesn't guard `speed`/`heading` against `NaN` or set a `timeout`, and calls `navigator.vibrate` without `try/catch`.
+
+
+5. MOBILE / LAN CONNECTION WEAK SPOTS
+------------------------------------
+- HTTPS / `wss://` mismatch blocks mobile WebSocket connections:
+  * mobile-node-app/src/services/nodeComms.ts (L83-88): Automatically rewrites `ws://` to `wss://` when `window.location.protocol === 'https:'`.
+  * relay-server/server.js (L9): Only starts a plain `ws://` `WebSocketServer` without TLS/SSL, so any `wss://` connection from an HTTPS page fails immediately.
+  * Conversely, loading `http://<LAN-IP>:5173` over plain HTTP causes mobile browsers (iOS Safari, Android Chrome) to block `navigator.geolocation.watchPosition` because it requires a secure context (HTTPS or `localhost`).
+
+- `getLanIp()` can pick the wrong network adapter:
+  * relay-server/server.js (L30-40): Returns the first non-internal IPv4 address from `os.networkInterfaces()`. On Windows PCs with WSL, Hyper-V, Docker, VirtualBox, or VPN adapters, this often prints a virtual adapter IP instead of the Wi-Fi/LAN IP.

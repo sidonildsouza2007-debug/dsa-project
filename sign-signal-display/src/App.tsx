@@ -53,6 +53,8 @@ export function App() {
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(false);
   const voiceRef = useRef<VoiceAlertEngine>(new VoiceAlertEngine());
   const prevStateRef = useRef<PreemptionState>('NORMAL');
+  const bcRef = useRef<BroadcastChannel | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
 
   // Listen to BroadcastChannel + WebSocket relay from mobile-node-app / management-dashboard
   useEffect(() => {
@@ -93,24 +95,53 @@ export function App() {
     if (typeof BroadcastChannel !== 'undefined') {
       bc = new BroadcastChannel('dsa-car-node-mesh');
       bc.onmessage = (ev) => handleIncoming(ev.data);
+      bcRef.current = bc;
     }
 
     const wsHost = import.meta.env.VITE_SERVER_HOST || window.location.hostname;
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${wsProtocol}//${wsHost}:8080`;
     let ws: WebSocket | null = null;
-    try {
-      ws = new WebSocket(`ws://${wsHost}:8080`);
-      ws.onmessage = (ev) => {
-        try {
-          handleIncoming(JSON.parse(ev.data));
-        } catch {
-          // Ignore malformed packets
-        }
-      };
-    } catch {
-      // Ignore WebSocket connection errors if relay is not running
-    }
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectDelay = 1000;
+    let closed = false;
+
+    const connectWs = () => {
+      if (closed) return;
+      try {
+        ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
+        ws.onopen = () => {
+          reconnectDelay = 1000;
+        };
+        ws.onerror = () => {
+          // Handled by onclose
+        };
+        ws.onclose = () => {
+          if (!closed) {
+            reconnectTimer = setTimeout(() => {
+              reconnectDelay = Math.min(reconnectDelay * 2, 16000);
+              connectWs();
+            }, reconnectDelay);
+          }
+        };
+        ws.onmessage = (ev) => {
+          try {
+            handleIncoming(JSON.parse(ev.data));
+          } catch {
+            // Ignore malformed packets
+          }
+        };
+      } catch {
+        // Ignore WebSocket connection errors if relay is not running
+      }
+    };
+
+    connectWs();
 
     return () => {
+      closed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       bc?.close();
       ws?.close();
     };
@@ -152,15 +183,18 @@ export function App() {
         }
       });
 
-      setCountdown((c) => {
-        if (c > 1) return c - 1;
-        setNormalPhase((p) => (p === 'GREEN' ? 'YELLOW' : p === 'YELLOW' ? 'RED' : 'GREEN'));
-        return 10;
-      });
+      setCountdown((c) => (c > 0 ? c - 1 : 0));
     }, 1000);
 
     return () => clearInterval(timer);
   }, [emergencies.length]);
+
+  useEffect(() => {
+    if (countdown === 0) {
+      setNormalPhase((p) => (p === 'GREEN' ? 'YELLOW' : p === 'YELLOW' ? 'RED' : 'GREEN'));
+      setCountdown(10);
+    }
+  }, [countdown]);
 
   // Speak preemption state transitions
   useEffect(() => {
@@ -224,31 +258,16 @@ export function App() {
       timestamp: Date.now(),
     });
 
-    let bc: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      bc = new BroadcastChannel('dsa-car-node-mesh');
-    }
-
-    const wsHost = import.meta.env.VITE_SERVER_HOST || window.location.hostname;
-    let ws: WebSocket | null = null;
-    try {
-      ws = new WebSocket(`ws://${wsHost}:8080`);
-    } catch {
-      // Ignore if relay is not running
-    }
-
     const sendState = () => {
-      bc?.postMessage(JSON.parse(payload));
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(payload);
+      bcRef.current?.postMessage(JSON.parse(payload));
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(payload);
       }
     };
 
     const interval = setInterval(sendState, 1500);
     return () => {
       clearInterval(interval);
-      bc?.close();
-      ws?.close();
     };
   }, [mode, activePhase, activeSignText]);
 

@@ -1,24 +1,110 @@
+import fs from 'node:fs';
+import https from 'node:https';
 import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8080);
-const wss = new WebSocketServer({ port: PORT, host: '0.0.0.0' });
+const MAX_PAYLOAD = 64 * 1024;
+const RATE_LIMIT_WINDOW_MS = 1000;
+const RATE_LIMIT_MAX_MSGS = 60;
 
-function getLanIp() {
+const certPath = process.env.TLS_CERT || path.join(__dirname, 'cert.pem');
+const keyPath = process.env.TLS_KEY || path.join(__dirname, 'key.pem');
+const useTls = fs.existsSync(certPath) && fs.existsSync(keyPath);
+
+let httpsServer = null;
+let wss;
+if (useTls) {
+  httpsServer = https.createServer({
+    cert: fs.readFileSync(certPath),
+    key: fs.readFileSync(keyPath),
+  });
+  wss = new WebSocketServer({ server: httpsServer, maxPayload: MAX_PAYLOAD });
+} else {
+  wss = new WebSocketServer({ port: PORT, host: '0.0.0.0', maxPayload: MAX_PAYLOAD });
+}
+
+wss.on('error', (err) => {
+  console.error('WebSocketServer error:', err.message);
+});
+
+const heartbeatInterval = setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) {
+      ws.terminate();
+      continue;
+    }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, 30000);
+
+wss.on('close', () => {
+  clearInterval(heartbeatInterval);
+});
+
+const VIRTUAL_ADAPTER_RE = /vEthernet|WSL|Hyper-V|Docker|VirtualBox|VMware|utun|tun|tap|Tailscale|ZeroTier|Loopback/i;
+const PREFERRED_ADAPTER_RE = /Wi-Fi|WLAN|Ethernet|eth0|en0/i;
+
+function isPrivateLanIp(ip) {
+  if (ip.startsWith('192.168.') || ip.startsWith('10.')) return true;
+  const parts = ip.split('.').map(Number);
+  return parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31;
+}
+
+function getLanIps() {
   const nets = os.networkInterfaces();
+  const candidates = [];
   for (const name of Object.keys(nets)) {
+    if (VIRTUAL_ADAPTER_RE.test(name)) continue;
     for (const net of nets[name] ?? []) {
-      if (net.family === 'IPv4' && !net.internal) {
-        return net.address;
+      if (net.family === 'IPv4' && !net.internal && !net.address.startsWith('169.254.')) {
+        const score =
+          (PREFERRED_ADAPTER_RE.test(name) ? 2 : 0) +
+          (isPrivateLanIp(net.address) ? 1 : 0);
+        candidates.push({ name, address: net.address, score });
       }
     }
   }
-  return 'localhost';
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates;
 }
 
 wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  let msgCount = 0;
+  let windowStart = Date.now();
+
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
+
+  ws.on('error', (err) => {
+    console.error('Client socket error:', err.message);
+  });
+
   ws.on('message', (data) => {
+    const now = Date.now();
+    if (now - windowStart > RATE_LIMIT_WINDOW_MS) {
+      windowStart = now;
+      msgCount = 0;
+    }
+    msgCount++;
+    if (msgCount > RATE_LIMIT_MAX_MSGS) {
+      return;
+    }
+
     const msg = data.toString();
+    try {
+      const parsed = JSON.parse(msg);
+      if (!parsed || typeof parsed !== 'object') return;
+    } catch {
+      return;
+    }
+
     for (const client of wss.clients) {
       if (client !== ws && client.readyState === 1) {
         client.send(msg);
@@ -27,7 +113,24 @@ wss.on('connection', (ws) => {
   });
 });
 
-const lanIp = getLanIp();
-console.log(`WebSocket relay listening on:`);
-console.log(`  Local:   ws://localhost:${PORT}`);
-console.log(`  Network: ws://${lanIp}:${PORT}`);
+const protocol = useTls ? 'wss' : 'ws';
+const candidates = getLanIps();
+const primaryIp = candidates[0]?.address || 'localhost';
+
+const logStartup = () => {
+  console.log(`WebSocket relay listening (${useTls ? 'TLS / wss://' : 'plain ws://'}):`);
+  console.log(`  Local:   ${protocol}://localhost:${PORT}`);
+  console.log(`  Network: ${protocol}://${primaryIp}:${PORT}`);
+  if (candidates.length > 1) {
+    console.log('  Other detected LAN interfaces:');
+    for (const c of candidates.slice(1)) {
+      console.log(`    - ${c.name}: ${protocol}://${c.address}:${PORT}`);
+    }
+  }
+};
+
+if (httpsServer) {
+  httpsServer.listen(PORT, '0.0.0.0', logStartup);
+} else {
+  logStartup();
+}

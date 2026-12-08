@@ -26,14 +26,21 @@ export type CommsMessage =
   | { kind: 'ALERT_ACK'; alertId: string; nodeId: string; timestamp: number };
 
 const CHANNEL_NAME = 'dsa-car-node-mesh';
+let sharedAudioCtx: AudioContext | null = null;
 
 export function playEmergencyAlert(): void {
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!sharedAudioCtx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      void sharedAudioCtx.resume();
+    }
+    const ctx = sharedAudioCtx;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sawtooth';
@@ -55,54 +62,94 @@ export class NodeComms {
   private bc: BroadcastChannel | null = null;
   private ws: WebSocket | null = null;
   private onMessageCb: (msg: CommsMessage) => void;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectDelay = 1000;
+  private closed = false;
   public wsConnected = false;
+  public lastError: string | null = null;
+  private onErrorCb?: (err: string | null) => void;
 
-  constructor(onMessage: (msg: CommsMessage) => void, wsUrl?: string) {
+  constructor(
+    onMessage: (msg: CommsMessage) => void,
+    wsUrl?: string,
+    onError?: (err: string | null) => void,
+  ) {
     this.onMessageCb = onMessage;
+    this.onErrorCb = onError;
 
     if (typeof BroadcastChannel !== 'undefined') {
       this.bc = new BroadcastChannel(CHANNEL_NAME);
       this.bc.onmessage = (ev) => {
-        if (
-          ev.data &&
-          (ev.data.kind === 'BEACON' ||
-            ev.data.kind === 'EMERGENCY' ||
-            ev.data.kind === 'SIGN_STATE' ||
-            ev.data.kind === 'WARNING_ALERT' ||
-            ev.data.kind === 'ALERT_ACK')
-        ) {
-          this.onMessageCb(ev.data as CommsMessage);
+        if (this.isValidCommsMessage(ev.data)) {
+          this.onMessageCb(ev.data);
         }
       };
     }
 
     if (wsUrl) {
-      this.connectWebSocket(wsUrl);
+      const normalizedUrl =
+        typeof window !== 'undefined' &&
+        window.location.protocol === 'https:' &&
+        wsUrl.startsWith('ws://')
+          ? wsUrl.replace(/^ws:\/\//, 'wss://')
+          : wsUrl;
+      this.connectWebSocket(normalizedUrl);
     }
   }
 
+  private isValidCommsMessage(data: unknown): data is CommsMessage {
+    if (!data || typeof data !== 'object') return false;
+    const msg = data as Record<string, unknown>;
+    if (msg.kind === 'BEACON' || msg.kind === 'EMERGENCY') {
+      const node = msg.node as Record<string, unknown> | undefined;
+      return (
+        !!node &&
+        typeof node.id === 'string' &&
+        node.id.length > 0 &&
+        typeof node.lat === 'number' &&
+        Number.isFinite(node.lat) &&
+        typeof node.lng === 'number' &&
+        Number.isFinite(node.lng)
+      );
+    }
+    return (
+      msg.kind === 'SIGN_STATE' ||
+      msg.kind === 'WARNING_ALERT' ||
+      msg.kind === 'ALERT_ACK'
+    );
+  }
+
   private connectWebSocket(url: string): void {
+    if (this.closed) return;
     try {
       this.ws = new WebSocket(url);
       this.ws.onopen = () => {
         this.wsConnected = true;
+        this.lastError = null;
+        this.onErrorCb?.(null);
+        this.reconnectDelay = 1000;
       };
       this.ws.onclose = () => {
         this.wsConnected = false;
+        if (!this.closed) {
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectDelay = Math.min(this.reconnectDelay * 2, 16000);
+            this.connectWebSocket(url);
+          }, this.reconnectDelay);
+        }
       };
       this.ws.onerror = () => {
         this.wsConnected = false;
+        const msg = url.startsWith('wss://')
+          ? `WSS connection to ${url} failed. If using a self-signed cert, open ${url.replace(/^wss:\/\//, 'https://')} in your browser and accept the certificate.`
+          : `WebSocket connection to ${url} failed. Ensure relay-server is running.`;
+        this.lastError = msg;
+        this.onErrorCb?.(msg);
       };
       this.ws.onmessage = (ev) => {
         try {
-          const parsed = JSON.parse(ev.data) as CommsMessage;
-          if (
-            parsed.kind === 'BEACON' ||
-            parsed.kind === 'EMERGENCY' ||
-            parsed.kind === 'SIGN_STATE' ||
-            parsed.kind === 'WARNING_ALERT' ||
-            parsed.kind === 'ALERT_ACK'
-          ) {
+          const parsed: unknown = JSON.parse(ev.data);
+          if (this.isValidCommsMessage(parsed)) {
             this.onMessageCb(parsed);
           }
         } catch {
@@ -122,6 +169,11 @@ export class NodeComms {
   }
 
   close(): void {
+    this.closed = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.bc?.close();
     this.ws?.close();
   }

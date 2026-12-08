@@ -1,0 +1,10 @@
+MOBILE / LAN CONNECTION WEAK SPOTS
+==================================
+
+- HTTPS / `wss://` mismatch blocks mobile WebSocket connections:
+  * mobile-node-app/src/services/nodeComms.ts (L83-88): Automatically rewrites `ws://` to `wss://` when `window.location.protocol === 'https:'`.
+  * relay-server/server.js (L9): Only starts a plain `ws://` `WebSocketServer` without TLS/SSL, so any `wss://` connection from an HTTPS page fails immediately.
+  * Conversely, loading `http://<LAN-IP>:5173` over plain HTTP causes mobile browsers (iOS Safari, Android Chrome) to block `navigator.geolocation.watchPosition` because it requires a secure context (HTTPS or `localhost`).
+
+- `getLanIp()` can pick the wrong network adapter:
+  * relay-server/server.js (L30-40): Returns the first non-internal IPv4 address from `os.networkInterfaces()`. On Windows PCs with WSL, Hyper-V, Docker, VirtualBox, or VPN adapters, this often prints a virtual adapter IP instead of the Wi-Fi/LAN IP.

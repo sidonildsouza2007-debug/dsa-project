@@ -185,7 +185,7 @@ export function App() {
     { id: 'rule-1', name: 'Emergency < 300m of Signal', enabled: true, thresholdMeters: 300 },
     { id: 'rule-2', name: 'High Speed > 80 km/h', enabled: true, thresholdMeters: 80 },
   ]);
-  const [, setTick] = useState<number>(0);
+  const [tick, setTick] = useState<number>(0);
 
   const ttlMapRef = useRef<TTLNodeMap>(new TTLNodeMap());
   const trailsRef = useRef<Record<string, RingBuffer<TrailPoint>>>({});
@@ -272,22 +272,49 @@ export function App() {
     }
 
     const wsHost = import.meta.env.VITE_SERVER_HOST || window.location.hostname;
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${wsProtocol}//${wsHost}:8080`;
     let ws: WebSocket | null = null;
-    try {
-      ws = new WebSocket(`ws://${wsHost}:8080`);
-      wsRef.current = ws;
-      ws.onmessage = (ev) => {
-        try {
-          handleIncoming(JSON.parse(ev.data));
-        } catch {
-          // Ignore malformed packets
-        }
-      };
-    } catch {
-      // Ignore WebSocket connection errors if relay is not running
-    }
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectDelay = 1000;
+    let closed = false;
+
+    const connectWs = () => {
+      if (closed) return;
+      try {
+        ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
+        ws.onopen = () => {
+          reconnectDelay = 1000;
+        };
+        ws.onerror = () => {
+          // Handled by onclose
+        };
+        ws.onclose = () => {
+          if (!closed) {
+            reconnectTimer = setTimeout(() => {
+              reconnectDelay = Math.min(reconnectDelay * 2, 16000);
+              connectWs();
+            }, reconnectDelay);
+          }
+        };
+        ws.onmessage = (ev) => {
+          try {
+            handleIncoming(JSON.parse(ev.data));
+          } catch {
+            // Ignore malformed packets
+          }
+        };
+      } catch {
+        // Ignore WebSocket connection errors if relay is not running
+      }
+    };
+
+    connectWs();
 
     return () => {
+      closed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       bc?.close();
       ws?.close();
     };
@@ -315,6 +342,12 @@ export function App() {
         ttlMapRef.current.upsert(updated);
         recordTrailPoint(updated);
       });
+
+      const expiredIds = ttlMapRef.current.pruneOffline(15000);
+      for (const id of expiredIds) {
+        delete trailsRef.current[id];
+        delete lastSpeedRef.current[id];
+      }
 
       const emergencies = ttlMapRef.current.getOnline().filter((n) => n.emergencyActive);
       setSignals((prevSignals) =>
@@ -403,14 +436,18 @@ export function App() {
   };
 
   const overrideSignal = (sigId: string) => {
+    const target = signals.find((s) => s.id === sigId);
+    if (target) {
+      const nextOverride = !target.manualOverride;
+      pushLog(
+        'INFO',
+        `${target.id} manual override ${nextOverride ? 'ENABLED (RED)' : 'RELEASED'}`
+      );
+    }
     setSignals((prev) =>
       prev.map((s) => {
         if (s.id !== sigId) return s;
         const nextOverride = !s.manualOverride;
-        pushLog(
-          'INFO',
-          `${s.id} manual override ${nextOverride ? 'ENABLED (RED)' : 'RELEASED'}`
-        );
         return {
           ...s,
           manualOverride: nextOverride,
@@ -481,7 +518,7 @@ export function App() {
       trailsSnapshot: trailsSnap,
       emergencyQueue: pq.toSortedArray(),
     };
-  }, [activeZone, radiusMeters, signals, weights]);
+  }, [activeZone, radiusMeters, signals, weights, tick]);
 
   return (
     <div className="dash-shell">

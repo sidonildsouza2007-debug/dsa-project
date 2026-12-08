@@ -109,9 +109,13 @@ export function App() {
   const [packetLogs, setPacketLogs] = useState<PacketLog[]>([]);
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(false);
   const [muteAdvisories, setMuteAdvisories] = useState<boolean>(false);
+  const muteAdvisoriesRef = useRef<boolean>(muteAdvisories);
+  useEffect(() => {
+    muteAdvisoriesRef.current = muteAdvisories;
+  }, [muteAdvisories]);
   const [useStreetMap, setUseStreetMap] = useState<boolean>(true);
   const [activeWarning, setActiveWarning] = useState<WarningAlert | null>(null);
-  const [, setTick] = useState<number>(0);
+  const [tick, setTick] = useState<number>(0);
 
   const ttlMapRef = useRef<TTLNodeMap>(new TTLNodeMap());
   const commsRef = useRef<NodeComms | null>(null);
@@ -166,15 +170,16 @@ export function App() {
         if (pos.coords.speed !== null) {
           setSpeed(Math.round(pos.coords.speed * 3.6));
         }
-        if (pos.coords.heading !== null) {
+        if (pos.coords.heading !== null && Number.isFinite(pos.coords.heading)) {
           setHeading(Math.round(pos.coords.heading));
         }
         setGpsStatus('live');
+        setSimulateMovement(false);
       },
       () => {
         setGpsStatus('simulated');
       },
-      { enableHighAccuracy: true, maximumAge: 3000 }
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
     );
     return () => navigator.geolocation.clearWatch(watchId);
   }, []);
@@ -195,10 +200,14 @@ export function App() {
       if (msg.kind === 'WARNING_ALERT') {
         const alert = msg.alert;
         if (alert.target === 'ALL' || alert.target === 'MOBILE' || alert.target === 'ZONE') {
-          if (muteAdvisories && alert.severity === 'ADVISORY') return;
+          if (muteAdvisoriesRef.current && alert.severity === 'ADVISORY') return;
           setActiveWarning(alert);
           if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-            navigator.vibrate([200, 100, 200]);
+            try {
+              navigator.vibrate([200, 100, 200]);
+            } catch {
+              // Ignore vibration errors
+            }
           }
           voiceRef.current.enqueue(alert);
         }
@@ -314,7 +323,7 @@ export function App() {
       bounds: qt.getAllBounds(),
       neighborGraph: graph,
     };
-  }, [selfNode, radiusMeters]);
+  }, [selfNode, radiusMeters, tick]);
 
   return (
     <div className="app-shell">
