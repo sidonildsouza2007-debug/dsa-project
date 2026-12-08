@@ -73,10 +73,14 @@ function getLanIps() {
   return candidates;
 }
 
-wss.on('connection', (ws) => {
+const IP_RATE_LIMIT_MAX_MSGS = 120;
+const ipRateMap = new Map();
+
+wss.on('connection', (ws, req) => {
   ws.isAlive = true;
   let msgCount = 0;
   let windowStart = Date.now();
+  const clientIp = req.socket?.remoteAddress || 'unknown';
 
   ws.on('pong', () => {
     ws.isAlive = true;
@@ -97,10 +101,23 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    const ipEntry = ipRateMap.get(clientIp);
+    if (!ipEntry || now - ipEntry.windowStart > RATE_LIMIT_WINDOW_MS) {
+      ipRateMap.set(clientIp, { windowStart: now, count: 1 });
+    } else {
+      ipEntry.count++;
+      if (ipEntry.count > IP_RATE_LIMIT_MAX_MSGS) {
+        return;
+      }
+    }
+
     const msg = data.toString();
     try {
       const parsed = JSON.parse(msg);
-      if (!parsed || typeof parsed !== 'object') return;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      if (typeof parsed.type !== 'string' || !parsed.type) return;
+      if (parsed.lat !== undefined && (!Number.isFinite(parsed.lat) || parsed.lat < -90 || parsed.lat > 90)) return;
+      if (parsed.lng !== undefined && (!Number.isFinite(parsed.lng) || parsed.lng < -180 || parsed.lng > 180)) return;
     } catch {
       return;
     }

@@ -135,6 +135,7 @@ export class Quadtree {
   }
 
   insert(node: CarNode): boolean {
+    if (!Number.isFinite(node.lat) || !Number.isFinite(node.lng)) return false;
     if (!this.contains(node)) return false;
 
     if ((this.nodes.length < this.capacity && !this.divided) || this.depth >= this.maxDepth) {
@@ -304,4 +305,67 @@ export function buildNeighborGraph(
     }
   }
   return adj;
+}
+
+/**
+ * Generic binary Min-Heap Priority Queue.
+ */
+export class MinHeap<T> {
+  private heap: T[] = [];
+  private compare: (a: T, b: T) => number;
+
+  constructor(compare: (a: T, b: T) => number) {
+    this.compare = compare;
+  }
+
+  get size(): number {
+    return this.heap.length;
+  }
+
+  push(item: T): void {
+    this.heap.push(item);
+    this.bubbleUp(this.heap.length - 1);
+  }
+
+  peek(): T | undefined {
+    return this.heap[0];
+  }
+
+  pop(): T | undefined {
+    if (this.heap.length === 0) return undefined;
+    const top = this.heap[0];
+    const last = this.heap.pop()!;
+    if (this.heap.length > 0) {
+      this.heap[0] = last;
+      this.sinkDown(0);
+    }
+    return top;
+  }
+
+  toSortedArray(): T[] {
+    return [...this.heap].sort(this.compare);
+  }
+
+  private bubbleUp(idx: number): void {
+    while (idx > 0) {
+      const parent = Math.floor((idx - 1) / 2);
+      if (this.compare(this.heap[idx], this.heap[parent]) >= 0) break;
+      [this.heap[idx], this.heap[parent]] = [this.heap[parent], this.heap[idx]];
+      idx = parent;
+    }
+  }
+
+  private sinkDown(idx: number): void {
+    const len = this.heap.length;
+    while (true) {
+      let smallest = idx;
+      const l = 2 * idx + 1;
+      const r = 2 * idx + 2;
+      if (l < len && this.compare(this.heap[l], this.heap[smallest]) < 0) smallest = l;
+      if (r < len && this.compare(this.heap[r], this.heap[smallest]) < 0) smallest = r;
+      if (smallest === idx) break;
+      [this.heap[idx], this.heap[smallest]] = [this.heap[smallest], this.heap[idx]];
+      idx = smallest;
+    }
+  }
 }

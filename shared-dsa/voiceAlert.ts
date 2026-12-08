@@ -43,6 +43,20 @@ export class VoiceAlertEngine {
     this.playChime('ADVISORY');
   }
 
+  dispose(): void {
+    this.utteranceToken++;
+    this.isSpeaking = false;
+    this.currentSeverity = null;
+    this.heap = [];
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (this.audioCtx) {
+      void this.audioCtx.close().catch(() => {});
+      this.audioCtx = null;
+    }
+  }
+
   enqueue(alert: WarningAlert): boolean {
     const key = `${alert.severity}:${alert.message}`;
     const now = Date.now();
@@ -69,6 +83,9 @@ export class VoiceAlertEngine {
       this.isSpeaking = false;
     }
 
+    if (this.heap.length >= 20) {
+      return false;
+    }
     this.heap.push(alert);
     this.bubbleUp(this.heap.length - 1);
     this.processNext();

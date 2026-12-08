@@ -1,0 +1,31 @@
+DSA Project - Weakspots Audit
+==============================
+
+Build Status:
+- management-dashboard: `tsc -b && vite build` passed (exit code 0)
+- mobile-node-app: `tsc -b && vite build` passed (exit code 0)
+- sign-signal-display: `tsc -b && vite build` passed (exit code 0)
+
+1. relay-server/server.js
+- No message schema validation or sender spoofing protection (L100-L112):
+  Only checks `typeof parsed === 'object'` (arrays also pass) and broadcasts raw `msg` to all other clients. Any client can spoof another vehicle's `id`, send malformed coordinates (`NaN`, out-of-range lat/lng), or flood `EMERGENCY_ACTIVE` states.
+- Per-connection rate limiting only (L78-L98):
+  `RATE_LIMIT_MAX_MSGS = 60` per second is tracked per WebSocket connection, so a client opening multiple connections can bypass it.
+
+2. shared-dsa/dsa.ts
+- Quadtree `insert()` silently drops out-of-bounds nodes (L137-L138):
+  If a node's `lat`/`lng` falls outside the root `boundary`, `insert()` returns `false` without expanding or clamping.
+- `buildNeighborGraph()` rebuilds a new `Quadtree` on every call and runs O(N) radius queries (L267-L307):
+  If called on every tick/render, this allocates a new tree and sorts results for every node, which can become a bottleneck at higher node counts.
+
+3. shared-dsa/voiceAlert.ts
+- `AudioContext` not closed on teardown (L30, L128-L134):
+  `VoiceAlertEngine` creates an `AudioContext` lazily but has no `dispose()`/`close()` method to release audio hardware resources if unmounted.
+- Unbounded `heap` growth if `isSpeaking` gets stuck `true` (L72-L85):
+  If `speechSynthesis` fails to fire `onend`/`onerror`, `isSpeaking` remains `true` and `enqueue()` keeps pushing to `this.heap` without a cap.
+
+4. sign-signal-display/src/dsa/preemptionHeap.ts & management-dashboard/src/dsa/dashboardDsa.ts
+- Duplicate Min-Heap implementations:
+  `PreemptionMinHeap`, `EmergencyPriorityQueue`, and `VoiceAlertEngine` each implement their own binary min-heap (`push`, `pop`, `bubbleUp`, `sinkDown`) instead of sharing a generic `MinHeap<T>` helper.
+- `RingBuffer` capacity not guarded against `<= 0` (L16-L19):
+  Passing `capacity <= 0` to `RingBuffer` would cause `% 0` (`NaN` index) in `push()`/`toArray()`.

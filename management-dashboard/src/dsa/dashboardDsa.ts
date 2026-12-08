@@ -14,8 +14,8 @@ export class RingBuffer<T> {
   private count = 0;
 
   constructor(capacity = 12) {
-    this.capacity = capacity;
-    this.buffer = new Array<T | undefined>(capacity);
+    this.capacity = Math.max(1, Math.floor(capacity));
+    this.buffer = new Array<T | undefined>(this.capacity);
   }
 
   push(item: T): void {

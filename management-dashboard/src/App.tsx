@@ -206,7 +206,7 @@ export function App() {
 
   const recordTrailPoint = (node: CarNode) => {
     if (!trailsRef.current[node.id]) {
-      trailsRef.current[node.id] = new RingBuffer<TrailPoint>(14);
+      trailsRef.current[node.id] = new RingBuffer<TrailPoint>(32);
     }
     trailsRef.current[node.id].push({
       lat: node.lat,

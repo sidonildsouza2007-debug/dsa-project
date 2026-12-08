@@ -175,11 +175,32 @@ export function App() {
         }
         setGpsStatus('live');
         setSimulateMovement(false);
+
+        const liveNode: CarNode = {
+          id: nodeId,
+          vehicleType,
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          speed: pos.coords.speed !== null ? Math.round(pos.coords.speed * 3.6) : speed,
+          heading:
+            pos.coords.heading !== null && Number.isFinite(pos.coords.heading)
+              ? Math.round(pos.coords.heading)
+              : heading,
+          lastHeartbeat: Date.now(),
+          status: 'online',
+          emergencyActive,
+        };
+        if (emergencyActive) {
+          const etaSeconds = Math.max(15, Math.round((radiusMeters / Math.max(liveNode.speed, 10)) * 3.6));
+          commsRef.current?.broadcast({ kind: 'EMERGENCY', node: liveNode, etaSeconds });
+        } else {
+          commsRef.current?.broadcast({ kind: 'BEACON', node: liveNode });
+        }
       },
       () => {
         setGpsStatus('simulated');
       },
-      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
     );
     return () => navigator.geolocation.clearWatch(watchId);
   }, []);
